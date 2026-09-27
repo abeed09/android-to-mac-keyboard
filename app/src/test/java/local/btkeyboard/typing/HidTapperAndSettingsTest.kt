@@ -74,6 +74,41 @@ class HidTapperAndSettingsTest {
         assertTrue(seen.all { it in 40L..100L })
         assertTrue(seen.contains(40L))
         assertTrue(seen.contains(100L))
+
+        assertEquals(TypingTimingMode.FIXED, TypingSettings(randomizeDelay = false).mode)
+        assertEquals(TypingTimingMode.RANDOM, TypingSettings().mode)
+        assertEquals(
+            TypingTimingMode.NATURAL,
+            TypingSettings(randomizeDelay = true, timingMode = TypingTimingMode.NATURAL).mode,
+        )
+        val clamped = NaturalTypingSettings(
+            targetWpm = 1,
+            variationPercent = 90,
+            keyHoldMinMs = 0,
+            keyHoldMaxMs = 9_000,
+            punctuationPauseMultiplier = 9.0,
+            sentencePauseMultiplier = 0.2,
+            paragraphPauseMultiplier = 12.0,
+            occasionalPauseProbability = 0.9,
+            occasionalPauseMinMs = 1,
+            occasionalPauseMaxMs = 9_000,
+        ).sanitized()
+        assertEquals(20, clamped.targetWpm)
+        assertEquals(50, clamped.variationPercent)
+        assertEquals(3L, clamped.keyHoldMinMs)
+        assertEquals(40L, clamped.keyHoldMaxMs)
+        assertEquals(3.0, clamped.punctuationPauseMultiplier, 0.0)
+        assertEquals(1.0, clamped.sentencePauseMultiplier, 0.0)
+        assertEquals(6.0, clamped.paragraphPauseMultiplier, 0.0)
+        assertEquals(0.05, clamped.occasionalPauseProbability, 0.0)
+        assertEquals(100L, clamped.occasionalPauseMinMs)
+        assertEquals(1_500L, clamped.occasionalPauseMaxMs)
+        assertEquals(52 to 78, naturalWpmEnvelope(65, 20))
+        assertEquals(56 to 84, naturalWpmEnvelope(70, 20))
+        assertEquals(300.0, baseIntervalMs(40), 0.001)
+        assertEquals(200.0, baseIntervalMs(60), 0.001)
+        assertEquals(150.0, baseIntervalMs(80), 0.001)
+        assertEquals(120.0, baseIntervalMs(100), 0.001)
     }
 
     @Test

@@ -80,9 +80,11 @@ class HidTypingEngineTest {
     fun variableDelayStaysInsideTheRange() = runTest {
         val keyboard = RecordingKeyboard()
         val sleeps = mutableListOf<Long>()
-        val engine = HidTypingEngine(keyboard, random = kotlin.random.Random(1), sleep = { value ->
-            sleeps += value
-        })
+        val engine = HidTypingEngine(
+            keyboard,
+            randomProvider = KotlinRandomProvider(kotlin.random.Random(1)),
+            sleep = { value -> sleeps += value },
+        )
         val text = "a".repeat(40)
         engine.typeText(text, 0, TypingSettings(40, 100, 5, true), false, UnsupportedPolicy.STOP) { _, _ -> }
         assertEquals(40, sleeps.size)
@@ -244,6 +246,117 @@ class HidTypingEngineTest {
 
         val skipped = type(emoji, normalize = false, policy = UnsupportedPolicy.SKIP)
         assertDowns(listOf(down(0, 0x04), down(0, 0x05)), skipped.downs())
+    }
+
+    @Test
+    fun naturalModeTypesTheSameCharactersAsFixed() = runTest {
+        val keyboard = RecordingKeyboard()
+        val engine = HidTypingEngine(keyboard, sleep = { })
+        engine.typeText(
+            "Hello World!",
+            0,
+            TypingSettings(timingMode = TypingTimingMode.NATURAL),
+            false,
+            UnsupportedPolicy.STOP,
+        ) { _, _ -> }
+        val natural = keyboard.reports.filter { !HidReport.isRelease(it) }
+        val fixedKeyboard = RecordingKeyboard()
+        HidTypingEngine(fixedKeyboard, sleep = { }).typeText(
+            "Hello World!",
+            0,
+            TypingSettings(0, 0, 0, false),
+            false,
+            UnsupportedPolicy.STOP,
+        ) { _, _ -> }
+        assertDowns(fixedKeyboard.reports.filter { !HidReport.isRelease(it) }, natural)
+        assertTrue(engine.metrics.charactersSent == natural.size)
+        assertTrue(engine.metrics.rhythmFactor != null)
+        assertTrue(engine.metrics.lastHoldMs in 3L..40L)
+        assertTrue(engine.metrics.lastDelayMs >= 15L)
+        assertTrue(engine.metrics.averageDelayMs >= 15L)
+    }
+
+    @Test
+    fun fixedMetricsUseTheConfiguredDelay() = runTest {
+        val keyboard = RecordingKeyboard()
+        val engine = HidTypingEngine(keyboard, sleep = { })
+        engine.typeText("ab", 0, TypingSettings(45, 110, 8, false), false, UnsupportedPolicy.STOP) { _, _ -> }
+        assertEquals(2, engine.metrics.charactersSent)
+        assertEquals(8L, engine.metrics.lastHoldMs)
+        assertEquals(45L, engine.metrics.lastDelayMs)
+        assertEquals(45L, engine.metrics.averageDelayMs)
+        assertEquals(null, engine.metrics.rhythmFactor)
+    }
+
+    @Test
+    fun explicitFixedModeIgnoresTheRandomizeFlag() = runTest {
+        val keyboard = RecordingKeyboard()
+        val sleeps = mutableListOf<Long>()
+        val engine = HidTypingEngine(keyboard, sleep = { sleeps += it })
+        engine.typeText(
+            "ab",
+            0,
+            TypingSettings(45, 110, 8, true, timingMode = TypingTimingMode.FIXED),
+            false,
+            UnsupportedPolicy.STOP,
+        ) { _, _ -> }
+        assertEquals(listOf(45L, 45L), sleeps)
+    }
+
+    @Test
+    fun pauseAndResumeKeepTheSameTimingEngine() = runTest {
+        val keyboard = RecordingKeyboard()
+        var created = 0
+        val engine = HidTypingEngine(
+            keyboard,
+            sleep = { kotlinx.coroutines.delay(it) },
+            timingFactory = { settings, random ->
+                created += 1
+                settings.newTimingEngine(random)
+            },
+        )
+        val progress = mutableListOf<Int>()
+        val job = launch {
+            engine.typeText(
+                "abcd",
+                0,
+                TypingSettings(
+                    timingMode = TypingTimingMode.NATURAL,
+                    natural = NaturalTypingSettings(occasionalPauseEnabled = false),
+                ),
+                false,
+                UnsupportedPolicy.STOP,
+            ) { done, _ ->
+                progress += done
+                if (done == 1) engine.pause()
+            }
+        }
+        advanceUntilIdle()
+        assertEquals(listOf(1), progress)
+        assertEquals(1, created)
+        engine.resume()
+        advanceUntilIdle()
+        job.join()
+        assertEquals(listOf(1, 2, 3, 4), progress)
+        assertEquals(1, created)
+        assertEquals(4, engine.metrics.charactersSent)
+        assertReleased(keyboard.reports)
+    }
+
+    @Test
+    fun cancelDuringInterKeyDelayStopsAndReleases() = runTest {
+        val keyboard = RecordingKeyboard()
+        val engine = HidTypingEngine(keyboard, sleep = { kotlinx.coroutines.delay(it) })
+        val job = launch {
+            engine.typeText("abcd", 0, TypingSettings(2_000, 2_000, 5, false), false, UnsupportedPolicy.STOP) { _, _ -> }
+        }
+        advanceTimeBy(30)
+        assertTrue(job.isActive)
+        job.cancel()
+        job.join()
+        assertEquals(1, keyboard.reports.count { !HidReport.isRelease(it) })
+        assertTrue(HidReport.isRelease(keyboard.reports.last()))
+        assertReleased(keyboard.reports)
     }
 
     @Test

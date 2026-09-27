@@ -25,9 +25,11 @@ app/src/main/java/local/btkeyboard/
     HidHostProtocol.kt            GET_REPORT, SET_REPORT, and LED interrupt replies
     HidState.kt                   connection state shown by the UI
   typing/
-    HidTypingEngine.kt            character queue, pause, resume, cancel
     HidTapper.kt                  key-down, hold, all-zero release
-    TypingSettings.kt             fixed or random delay, key hold
+    HidTypingEngine.kt            character queue, pause, resume, cancel
+    TypingTimingEngine.kt         fixed, random, and natural timing
+    NaturalTypingTimingEngine.kt  WPM rhythm, drift, jitter, punctuation pauses
+    TypingSettings.kt             mode, delays, and natural settings
     TextNormalizer.kt             curly quotes, dashes, ellipsis, nbsp
   ui/                             Type, Devices, Settings, Debug
   viewmodel/KeyboardViewModel.kt
@@ -76,7 +78,13 @@ For one character the wire sequence is:
 3. Eight zero bytes, which releases every modifier and every slot.
 4. Wait the inter-character delay.
 
-Fixed speed uses the minimum delay for every character. Variable speed picks a new delay between the minimum and the maximum, inclusive, for every character. Pause waits between keys. Stop, disconnect, and leaving the app cancel the coroutine and send the zero report, including when a Shift key was held.
+Three timing styles are available and can be compared on the Type and Settings screens:
+
+- **Fixed** uses one inter-character delay (the speed field) and one key-hold time.
+- **Random** picks a new delay between the minimum and the maximum, inclusive, for every character.
+- **Natural** (the default for a new install) paces keys around a words-per-minute target. One word is five characters, including spaces, so 60 WPM is a 200 ms baseline. A short-term rhythm eases between nearby speeds instead of drawing an unrelated delay for every key, with a small jitter, slightly longer gaps at spaces, and longer pauses at punctuation, newlines, and paragraph breaks. An occasional extra pause can be turned off. Natural mode does not insert typos. The characters that are sent match the normalized source text.
+
+Pause keeps the current natural rhythm and continues at the same character. Stop, disconnect, and leaving the app cancel the coroutine, send the zero report (including when Shift was held), and leave the text and progress in place. A new run starts a fresh rhythm. The Debug screen can generate a timing preview for a fixed sample without transmitting it.
 
 Characters that are not on a US keyboard are not sent as their code point. With normalization on (the default):
 
@@ -102,7 +110,7 @@ The debug APK is written to:
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`test` checks the descriptor, the exact `a` / `A` / `Hello World!` report bytes, delay bounds, pause, resume, cancel-during-Shift, normalization, clipboard policy (the only clipboard read is the Paste button), and the absence of `INTERNET`. Those tests prove the bytes this app will hand to `sendReport`. They cannot prove that TextEdit on a Mac received them. That last step needs a physical phone and a Mac.
+`test` checks the descriptor, the exact `a` / `A` / `Hello World!` report bytes, fixed and random delay bounds, the natural rhythm model (seeded, so the checks are repeatable), pause, resume, cancel-during-Shift, normalization, clipboard policy (the only clipboard read is the Paste button), and the absence of `INTERNET`. Those tests prove the bytes this app will hand to `sendReport` and the delays the timing engine will ask for. They cannot prove that TextEdit on a Mac received them. That last step needs a physical phone and a Mac.
 
 Toolchain: Android Gradle Plugin 9.4.1, Gradle 9.6.0, compileSdk 37, minSdk 28, JDK 17 bytecode. AGP 9 compiles Kotlin itself; the Compose compiler plugin matches that Kotlin version.
 
@@ -135,7 +143,7 @@ The app does not request an internet permission. Android may still show a normal
 8. Open TextEdit, click an empty document, and switch to the Debug tab.
 9. Tap **Send "a"**. TextEdit should receive the letter `a`, not a paste.
 10. Then try **Send "A"**, **Send "Hello"**, and **Send Enter**.
-11. On the Type tab, paste a paragraph, choose a fixed or variable delay, and tap **Type on Mac**.
+11. On the Type tab, paste a paragraph, choose Fixed, Random, or Natural, and tap **Type on Mac**.
 
 The Devices tab lists bonded devices. Pick the computer if more than one device is paired. The last address is stored and reused the next time Keyboard Mode starts. **Reconnect Mac** connects only to a device that is already bonded.
 

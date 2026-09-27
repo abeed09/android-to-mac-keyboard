@@ -25,10 +25,18 @@ import local.btkeyboard.model.ThemeMode
 import local.btkeyboard.storage.PreferencesRepository
 import local.btkeyboard.storage.StoredPreferences
 import local.btkeyboard.typing.HidTypingEngine
+import local.btkeyboard.typing.KotlinRandomProvider
+import local.btkeyboard.typing.NaturalPreset
+import local.btkeyboard.typing.NaturalTypingSettings
+import local.btkeyboard.typing.OccasionalPauseFrequency
+import local.btkeyboard.typing.TimingMetrics
+import local.btkeyboard.typing.TimingPreview
 import local.btkeyboard.typing.TypingResult
 import local.btkeyboard.typing.TypingSettings
+import local.btkeyboard.typing.TypingTimingMode
 import local.btkeyboard.typing.UnsupportedPolicy
 import local.btkeyboard.typing.formatCodePoint
+import java.util.Locale
 
 sealed interface KeyboardEvent {
     data object RequestPermissions : KeyboardEvent
@@ -78,6 +86,8 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
                     minDelayText = stored.settings.minDelayMs.toString(),
                     maxDelayText = stored.settings.maxDelayMs.toString(),
                     keyHoldText = stored.settings.keyHoldMs.toString(),
+                    holdMinText = stored.settings.natural.keyHoldMinMs.toString(),
+                    holdMaxText = stored.settings.natural.keyHoldMaxMs.toString(),
                     normalize = stored.normalize,
                     unsupportedPolicy = stored.unsupportedPolicy,
                     rememberText = stored.rememberText,
@@ -282,9 +292,144 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun onRandomize(randomize: Boolean) {
-        _ui.update { it.copy(settings = it.settings.copy(randomizeDelay = randomize)) }
+    fun onTimingMode(mode: TypingTimingMode) {
+        _ui.update {
+            it.copy(
+                settings = it.settings.copy(
+                    timingMode = mode,
+                    randomizeDelay = mode == TypingTimingMode.RANDOM,
+                ),
+            )
+        }
         persist()
+    }
+
+    fun onRandomize(randomize: Boolean) {
+        onTimingMode(if (randomize) TypingTimingMode.RANDOM else TypingTimingMode.FIXED)
+    }
+
+    fun stepWpm(delta: Int) {
+        _ui.update { state ->
+            val next = (state.settings.natural.targetWpm + delta)
+                .coerceIn(NaturalTypingSettings.MIN_WPM, NaturalTypingSettings.MAX_WPM)
+            state.copy(
+                settings = state.settings.copy(
+                    timingMode = TypingTimingMode.NATURAL,
+                    randomizeDelay = false,
+                    naturalPreset = NaturalPreset.CUSTOM,
+                    natural = state.settings.natural.copy(targetWpm = next),
+                ),
+            )
+        }
+        persist()
+    }
+
+    fun onVariation(percent: Int) {
+        val clamped = percent.coerceIn(0, NaturalTypingSettings.MAX_VARIATION_PERCENT)
+        _ui.update { state ->
+            state.copy(
+                settings = state.settings.copy(
+                    timingMode = TypingTimingMode.NATURAL,
+                    randomizeDelay = false,
+                    naturalPreset = NaturalPreset.CUSTOM,
+                    natural = state.settings.natural.copy(variationPercent = clamped),
+                ),
+            )
+        }
+        persist()
+    }
+
+    fun onHoldMinChange(raw: String) {
+        updateNumber(raw) { state, value ->
+            state.copy(
+                holdMinText = raw,
+                settings = state.settings.copy(
+                    timingMode = TypingTimingMode.NATURAL,
+                    randomizeDelay = false,
+                    naturalPreset = NaturalPreset.CUSTOM,
+                    natural = state.settings.natural.copy(
+                        keyHoldMinMs = value ?: state.settings.natural.keyHoldMinMs,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun onHoldMaxChange(raw: String) {
+        updateNumber(raw) { state, value ->
+            state.copy(
+                holdMaxText = raw,
+                settings = state.settings.copy(
+                    timingMode = TypingTimingMode.NATURAL,
+                    randomizeDelay = false,
+                    naturalPreset = NaturalPreset.CUSTOM,
+                    natural = state.settings.natural.copy(
+                        keyHoldMaxMs = value ?: state.settings.natural.keyHoldMaxMs,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun onNaturalPauses(enabled: Boolean) {
+        updateNaturalFlags { it.copy(naturalPausesEnabled = enabled) }
+    }
+
+    fun onPunctuationPauses(enabled: Boolean) {
+        updateNaturalFlags { it.copy(punctuationPausesEnabled = enabled) }
+    }
+
+    fun onSentencePauses(enabled: Boolean) {
+        updateNaturalFlags { it.copy(sentencePausesEnabled = enabled) }
+    }
+
+    fun onParagraphPauses(enabled: Boolean) {
+        updateNaturalFlags { it.copy(paragraphPausesEnabled = enabled) }
+    }
+
+    fun onOccasionalPauses(enabled: Boolean) {
+        updateNaturalFlags { it.copy(occasionalPauseEnabled = enabled) }
+    }
+
+    fun onOccasionalFrequency(frequency: OccasionalPauseFrequency) {
+        updateNaturalFlags {
+            it.copy(
+                occasionalPauseFrequency = frequency,
+                occasionalPauseProbability = frequency.probability,
+            )
+        }
+    }
+
+    fun onPreset(preset: NaturalPreset) {
+        _ui.update { state ->
+            if (preset == NaturalPreset.CUSTOM) {
+                state.copy(
+                    settings = state.settings.copy(
+                        timingMode = TypingTimingMode.NATURAL,
+                        randomizeDelay = false,
+                        naturalPreset = NaturalPreset.CUSTOM,
+                    ),
+                )
+            } else {
+                val natural = preset.applyTo(state.settings.natural)
+                state.copy(
+                    holdMinText = natural.keyHoldMinMs.toString(),
+                    holdMaxText = natural.keyHoldMaxMs.toString(),
+                    settings = state.settings.copy(
+                        timingMode = TypingTimingMode.NATURAL,
+                        randomizeDelay = false,
+                        naturalPreset = preset,
+                        natural = natural,
+                    ),
+                )
+            }
+        }
+        persist()
+    }
+
+    fun generateTimingPreview() {
+        val rows = TimingPreview.generate(_ui.value.settings, KotlinRandomProvider())
+        _ui.update { it.copy(timingPreview = rows.map { row -> row.format() }) }
     }
 
     fun onNormalize(enabled: Boolean) {
@@ -342,7 +487,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
                 index = 0,
                 unsupportedStop = null,
                 banner = "Stopped. Keys released.",
-                debug = it.debug.copy(typingCoroutine = "idle"),
+                debug = it.debug.copy(typingCoroutine = "idle").clearedTiming(),
             )
         }
         releaseAfter(job, debug)
@@ -381,6 +526,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
                     maxDelayMs = 0,
                     keyHoldMs = hold,
                     randomizeDelay = false,
+                    timingMode = TypingTimingMode.FIXED,
                 ),
                 normalize = false,
                 policy = UnsupportedPolicy.STOP,
@@ -435,7 +581,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
                 index = start,
                 banner = null,
                 unsupportedStop = null,
-                debug = it.debug.copy(typingCoroutine = "typing"),
+                debug = it.debug.copy(typingCoroutine = "typing").clearedTiming(),
             )
         }
         val text = state.text
@@ -447,7 +593,10 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
                 normalize = state.normalize,
                 policy = state.unsupportedPolicy,
                 onProgress = { done, _ ->
-                    if (session == mine) _ui.update { it.copy(index = done) }
+                    if (session == mine) {
+                        val snapshot = engine.metrics
+                        _ui.update { it.copy(index = done, debug = it.debug.withMetrics(snapshot)) }
+                    }
                 },
             )
             if (session != mine) return@launch
@@ -519,7 +668,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
                 phase = TypingPhase.IDLE,
                 index = kept,
                 banner = message,
-                debug = it.debug.copy(typingCoroutine = "idle"),
+                debug = it.debug.copy(typingCoroutine = "idle").clearedTiming(),
             )
         }
         releaseAfter(job, debug)
@@ -535,6 +684,19 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
     private fun preferredBondedAddress(): String? {
         val devices = _ui.value.bondedDevices
         return devices.firstOrNull { it.isComputer }?.address ?: devices.singleOrNull()?.address
+    }
+
+    private fun updateNaturalFlags(block: (NaturalTypingSettings) -> NaturalTypingSettings) {
+        _ui.update { state ->
+            state.copy(
+                settings = state.settings.copy(
+                    timingMode = TypingTimingMode.NATURAL,
+                    randomizeDelay = false,
+                    natural = block(state.settings.natural),
+                ),
+            )
+        }
+        persist()
     }
 
     private fun updateNumber(raw: String, apply: (KeyboardUiState, Long?) -> KeyboardUiState) {
@@ -639,4 +801,23 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
     }
 
     private enum class Pending { NONE, ENABLE, PAIR }
+}
+
+private fun DebugUi.clearedTiming(): DebugUi = copy(
+    rhythmFactor = "—",
+    lastKeyHold = "—",
+    lastInterKeyDelay = "—",
+    charactersSent = "0",
+    averageDelay = "—",
+)
+
+private fun DebugUi.withMetrics(metrics: TimingMetrics): DebugUi {
+    val sent = metrics.charactersSent
+    return copy(
+        rhythmFactor = metrics.rhythmFactor?.let { String.format(Locale.US, "%.2f", it) } ?: "—",
+        lastKeyHold = if (sent == 0) "—" else "${metrics.lastHoldMs} ms",
+        lastInterKeyDelay = if (sent == 0) "—" else "${metrics.lastDelayMs} ms",
+        charactersSent = sent.toString(),
+        averageDelay = if (sent == 0) "—" else "${metrics.averageDelayMs} ms",
+    )
 }

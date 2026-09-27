@@ -5,6 +5,7 @@ import local.btkeyboard.bluetooth.BondedDeviceUi
 import local.btkeyboard.bluetooth.HidState
 import local.btkeyboard.model.ThemeMode
 import local.btkeyboard.typing.TypingSettings
+import local.btkeyboard.typing.TypingTimingMode
 import local.btkeyboard.typing.UnsupportedPolicy
 
 enum class TypingPhase {
@@ -34,6 +35,11 @@ data class DebugUi(
     val protocolMode: String = "report",
     val ledState: String = "0x00",
     val appVersion: String = BuildConfig.VERSION_NAME,
+    val rhythmFactor: String = "—",
+    val lastKeyHold: String = "—",
+    val lastInterKeyDelay: String = "—",
+    val charactersSent: String = "0",
+    val averageDelay: String = "—",
 )
 
 data class KeyboardUiState(
@@ -45,10 +51,16 @@ data class KeyboardUiState(
     val text: String = "",
     val phase: TypingPhase = TypingPhase.IDLE,
     val index: Int = 0,
-    val settings: TypingSettings = TypingSettings(),
+    val settings: TypingSettings = TypingSettings(
+        randomizeDelay = false,
+        timingMode = TypingTimingMode.NATURAL,
+    ),
     val minDelayText: String = "45",
     val maxDelayText: String = "110",
     val keyHoldText: String = "8",
+    val holdMinText: String = "6",
+    val holdMaxText: String = "16",
+    val timingPreview: List<String> = emptyList(),
     val normalize: Boolean = true,
     val unsupportedPolicy: UnsupportedPolicy = UnsupportedPolicy.REPLACE_WITH_QUESTION,
     val rememberText: Boolean = false,

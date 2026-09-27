@@ -15,8 +15,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontFamily
 import local.btkeyboard.bluetooth.HidKeyboardDescriptor
 import local.btkeyboard.bluetooth.HidReport
+import local.btkeyboard.typing.TimingPreview
+import local.btkeyboard.typing.TypingTimingMode
 import local.btkeyboard.viewmodel.KeyboardUiState
 import local.btkeyboard.viewmodel.KeyboardViewModel
 import local.btkeyboard.viewmodel.TypingPhase
@@ -52,6 +55,20 @@ fun DebugScreen(state: KeyboardUiState, viewModel: KeyboardViewModel) {
         DebugRow("Last HID key", state.debug.lastHidKey)
         DebugRow("Last callback", state.debug.lastCallback)
         DebugRow("Typing coroutine", state.debug.typingCoroutine)
+        DebugRow("Timing mode", state.settings.mode.label)
+        DebugRow(
+            "Target WPM",
+            if (state.settings.mode == TypingTimingMode.NATURAL) {
+                state.settings.natural.targetWpm.toString()
+            } else {
+                "—"
+            },
+        )
+        DebugRow("Current rhythm factor", state.debug.rhythmFactor)
+        DebugRow("Last key hold", state.debug.lastKeyHold)
+        DebugRow("Last inter-key delay", state.debug.lastInterKeyDelay)
+        DebugRow("Characters sent", state.debug.charactersSent)
+        DebugRow("Average generated inter-key delay", state.debug.averageDelay)
         DebugRow("Report ID", HidReport.REPORT_ID.toString())
         DebugRow("Descriptor bytes", HidKeyboardDescriptor.BYTES.size.toString())
         FlowRow(
@@ -66,6 +83,17 @@ fun DebugScreen(state: KeyboardUiState, viewModel: KeyboardViewModel) {
                 viewModel.sendSpecial(local.btkeyboard.bluetooth.SpecialKey.ENTER)
             }
             OutlinedButton(onClick = viewModel::sendRelease) { Text("Send key release") }
+        }
+        Text("Timing preview", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Generates delays for a fixed sample. Nothing is typed and nothing is logged.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(TimingPreview.SAMPLE, style = MaterialTheme.typography.bodyMedium)
+        OutlinedButton(onClick = viewModel::generateTimingPreview) { Text("Generate Timing Preview") }
+        state.timingPreview.forEach { line ->
+            Text(line, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
