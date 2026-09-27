@@ -16,6 +16,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -75,6 +76,23 @@ class V2BehaviorTest {
 
         val matchingAgain = committed.session.reduce(LiveCommand.Commit("he"))
         assertEquals("", matchingAgain.sendText)
+    }
+
+    @Test
+    fun compositionBackspaceRemovesTheLastCharacter() {
+        val once = LiveSession(composition = "hello").reduce(LiveCommand.DeleteSurrounding(1, 0))
+        assertEquals("hell", once.session.composition)
+        assertEquals(0, once.remoteBackspaces)
+        assertNull(once.blockedMessage)
+
+        val remote = LiveSession(recentlySent = "word").reduce(LiveCommand.DeleteSurrounding(1, 0))
+        assertEquals(1, remote.remoteBackspaces)
+        assertEquals("", remote.session.recentlySent)
+
+        val past = LiveSession(composition = "ab").reduce(LiveCommand.DeleteSurrounding(1, 1))
+        assertEquals("a", past.session.composition)
+        assertEquals(0, past.remoteBackspaces)
+        assertTrue(past.blockedMessage != null)
     }
 
     @Test

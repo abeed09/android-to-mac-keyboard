@@ -10,20 +10,26 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -37,13 +43,23 @@ import local.btkeyboard.viewmodel.KeyboardViewModel
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LiveWorkspace(state: KeyboardUiState, viewModel: KeyboardViewModel) {
+fun LiveWorkspace(
+    state: KeyboardUiState,
+    viewModel: KeyboardViewModel,
+    modifier: Modifier = Modifier,
+) {
     var navigation by rememberSaveable { mutableStateOf(false) }
     var more by rememberSaveable { mutableStateOf(false) }
+    val editor = remember { LiveEditorHandle() }
+    DisposableEffect(editor) {
+        onDispose { editor.view?.hidePhoneKeyboard() }
+    }
     val enabled = state.directKeysAllowed
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
+    val hintColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            "Type with the phone keyboard. Committed text is sent to the Mac. Suggestions that would rewrite already-sent text stay on the phone.",
+            "Tap the field to open the phone keyboard. Committed text is sent to the Mac. Suggestions that would rewrite already-sent text stay on the phone.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -51,16 +67,19 @@ fun LiveWorkspace(state: KeyboardUiState, viewModel: KeyboardViewModel) {
             factory = { context ->
                 LiveEditorView(context).apply {
                     onCommand = viewModel::onLiveCommand
-                    requestFocus()
+                    applyColors(textColor, hintColor)
+                    editor.view = this
                 }
             },
             update = { view ->
+                editor.view = view
                 view.onCommand = viewModel::onLiveCommand
+                view.applyColors(textColor, hintColor)
                 view.sync(state.liveComposition)
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 96.dp)
+                .height(112.dp)
                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)),
         )
         if (state.liveComposition.isNotEmpty()) {
@@ -75,6 +94,12 @@ fun LiveWorkspace(state: KeyboardUiState, viewModel: KeyboardViewModel) {
         if (state.armedModifiers.isNotEmpty()) {
             Text(state.armedModifiers, style = MaterialTheme.typography.labelLarge)
         }
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -152,6 +177,7 @@ fun LiveWorkspace(state: KeyboardUiState, viewModel: KeyboardViewModel) {
         TextButton(onClick = viewModel::resetKeys, modifier = Modifier.semantics { contentDescription = "Reset keys" }) {
             Text("Reset keys")
         }
+        }
     }
 }
 
@@ -176,6 +202,10 @@ private fun DockKey(key: RemoteKey, enabled: Boolean, viewModel: KeyboardViewMod
             style = MaterialTheme.typography.labelLarge,
         )
     }
+}
+
+private class LiveEditorHandle {
+    var view: LiveEditorView? = null
 }
 
 private fun Modifier.holdKey(enabled: Boolean, onPress: () -> Unit, onRelease: () -> Unit): Modifier {

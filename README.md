@@ -88,7 +88,7 @@ Three timing styles are available and can be compared on the Type and Settings s
 
 Pause keeps the current natural rhythm and continues at the same character. Stop does not rewind to the start: it keeps the checkpoint and offers **Send remaining** and **Start over**. Disconnect and leaving the app cancel the coroutine and attempt a zero report. That is an interruption, not a pause, and typing does not start again until you choose Send remaining. A new run starts a fresh rhythm. Developer tools, under Settings, can generate a timing preview for a fixed sample without transmitting it.
 
-The Keyboard screen has two workspaces. **Live** sends text as the phone keyboard commits it. **Text Sender** holds a draft. **Send Now** types that draft at a fixed 8 ms hold and 20 ms gap. **Type Naturally** uses the natural rhythm (Careful 45, Normal 65, Fast 85, or Custom). Paste Android edits the draft. Paste on Mac sends Command-V to the computer. Copy does not write the Android clipboard.
+The Keyboard screen has two workspaces. **Live** sends text as the phone keyboard commits it. Tap the field that says “Tap to type” and the phone keyboard opens. The buttons under that field send editing keys to the Mac; they do not open the phone keyboard. **Text Sender** holds a draft. **Send Now** types that draft at a fixed 8 ms hold and 20 ms gap. **Type Naturally** uses the natural rhythm (Careful 45, Normal 65, Fast 85, or Custom). Paste Android edits the draft. Paste on Mac sends Command-V to the computer. Copy does not write the Android clipboard.
 
 Characters that are not on a US keyboard are not sent as their code point. With normalization on (the default):
 
@@ -147,7 +147,7 @@ The app does not request an internet permission. Android may still show a normal
 8. Open TextEdit, click an empty document, and open Settings → Developer.
 9. Tap **Send "a"**. TextEdit should receive the letter `a`, not a paste.
 10. Then try **Send "A"**, **Send "Hello"**, and **Send Enter**.
-11. On Keyboard → Text Sender, paste a paragraph and tap **Send Now** or **Type Naturally**. Live is the default workspace after you open the app.
+11. On Keyboard → Live, tap the field and type with the phone keyboard. Live is the default workspace after you open the app. On Text Sender, paste a paragraph and tap **Send Now** or **Type Naturally**.
 
 The Devices screen lists computers first, then other paired devices. Pick the computer if more than one device is paired. The app will not switch computers during a transfer. The last address is stored and reused the next time Keyboard Mode starts, unless you tapped Disconnect. Disconnect is remembered across a cold start, so the phone does not reconnect until you ask. **Reconnect** connects only to a device that is already bonded.
 
@@ -182,6 +182,7 @@ These unit tests do not include a physical phone, a Mac, or a real input method.
 - **The phone disappeared while the Mac was pairing.** The discoverable window is 300 seconds, and a system dialog can unregister HID until the app is resumed. The app registers again when it returns to the foreground. If the Mac shows the phone but not as a keyboard, forget it and pair once more with the app visible.
 - **Paste Clipboard is empty.** Copy again while this app is open. Android 10 and newer only allow a clipboard read from the focused app. The app reads the clipboard on that button tap and does not watch it in the background.
 - **Typing paused for a long time.** Pause takes effect after the current key finishes. Cancel and Stop interrupt the wait and release keys immediately.
+- **The phone keyboard does not open on Live.** Tap the field labeled “Tap to type”. The shortcut and dock buttons under it send keys to the Mac and do not open the phone keyboard. Leaving Live closes the phone keyboard.
 
 ## What is stored
 

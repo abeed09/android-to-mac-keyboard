@@ -114,12 +114,12 @@ private fun LiveSession.toolbarBackspace(): LiveOutbound {
 private fun LiveSession.deleteSurrounding(before: Int, after: Int): LiveOutbound {
     if (before < 0 || after < 0) return LiveOutbound(session = this)
     if (composition.isNotEmpty()) {
+        // The phone field has no caret inside the composition. The caret is at the end,
+        // so "before" removes characters from the end. "after" would pass the caret.
         val dropBefore = before.coerceAtMost(composition.length)
-        val dropAfter = after.coerceAtMost(composition.length - dropBefore)
-        val next = composition.drop(dropBefore).dropLast(dropAfter)
-        val leftoverBefore = (before - dropBefore).coerceAtLeast(0)
-        val leftoverAfter = (after - dropAfter).coerceAtLeast(0)
-        if (leftoverBefore > 0 || leftoverAfter > 0) {
+        val next = composition.dropLast(dropBefore)
+        val leftoverBefore = before - dropBefore
+        if (leftoverBefore > 0 || after > 0) {
             return LiveOutbound(
                 session = copy(
                     composition = next,

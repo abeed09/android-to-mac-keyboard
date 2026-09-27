@@ -4,9 +4,14 @@ import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -28,7 +33,7 @@ fun KeyboardScreen(state: KeyboardUiState, viewModel: KeyboardViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars))
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -58,8 +63,17 @@ fun KeyboardScreen(state: KeyboardUiState, viewModel: KeyboardViewModel) {
             }
         }
         when (state.workspace) {
-            KeyboardWorkspace.LIVE -> LiveWorkspace(state, viewModel)
-            KeyboardWorkspace.TEXT_SENDER -> {
+            KeyboardWorkspace.LIVE -> LiveWorkspace(
+                state,
+                viewModel,
+                Modifier.weight(1f),
+            )
+            KeyboardWorkspace.TEXT_SENDER -> Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 TextSenderWorkspace(state, viewModel)
                 OutlinedButton(
                     onClick = { pasteAndroid(context, viewModel) },
