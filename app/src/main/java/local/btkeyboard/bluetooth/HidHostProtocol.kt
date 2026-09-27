@@ -61,6 +61,11 @@ class HidHostProtocol {
         }
     }
 
+    /** Drop a remembered key-down when the link generation changes. LEDs stay as the host last set them. */
+    fun releaseInput() {
+        inputReport = HidReport.release()
+    }
+
     /**
      * Android's callback docs say the reply must be at least [bufferSize] bytes.
      * A zero or negative size means "unspecified"; absurd sizes are capped so a

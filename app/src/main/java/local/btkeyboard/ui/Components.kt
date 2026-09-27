@@ -67,6 +67,13 @@ fun Banner(message: String, onDismiss: () -> Unit, modifier: Modifier = Modifier
 @Composable
 fun TypingSpeedControls(state: KeyboardUiState, viewModel: KeyboardViewModel) {
     Text("Typing style", style = MaterialTheme.typography.titleMedium)
+    if (state.transferActive) {
+        Text(
+            "Changes apply to the next transfer.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     TypingTimingMode.entries.forEach { mode ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             RadioButton(

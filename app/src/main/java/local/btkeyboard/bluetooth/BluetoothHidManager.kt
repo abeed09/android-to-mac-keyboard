@@ -54,9 +54,12 @@ class BluetoothHidManager(
     private val reportLock = Any()
     private val proxy = MutableStateFlow<BluetoothHidDevice?>(null)
     private val protocol = HidHostProtocol()
-    private val tapper = HidTapper { report ->
-        withContext(Dispatchers.IO) { sendReportBlocking(report) }
-    }
+    private val tapper = HidTapper(
+        send = { report, pinned ->
+            withContext(Dispatchers.IO) { sendReportBlocking(report, pinned) }
+        },
+        currentHost = { connectedDevice?.let { safeAddress(it) } },
+    )
 
     private val _snapshot = MutableStateFlow(HidSnapshot())
     val snapshot: StateFlow<HidSnapshot> = _snapshot.asStateFlow()
@@ -71,9 +74,14 @@ class BluetoothHidManager(
     @Volatile private var receiverRegistered = false
     @Volatile private var reportsClosed = false
     @Volatile private var closed = false
+    @Volatile private var generation = 0
+    @Volatile private var connectEpoch = 0
+    @Volatile private var registerEpoch = 0
+    @Volatile private var registerAttempt = 0
 
     private var registerTimeoutJob: kotlinx.coroutines.Job? = null
     private var connectTimeoutJob: kotlinx.coroutines.Job? = null
+    private var bondTimeoutJob: kotlinx.coroutines.Job? = null
 
     private val callbacks = HidCallbackBridge(object : HidCallbackBridge.Listener {
         override fun onAppStatusChanged(device: BluetoothDevice?, registered: Boolean) {
@@ -82,7 +90,7 @@ class BluetoothHidManager(
             if (!registered) {
                 registerTimeoutJob?.cancel()
                 registerSent = false
-                connectedDevice = null
+                assignHost(null)
                 when {
                     !keyboardMode -> publish(HidState.Disconnected, registered = false, detail = null)
                     !bluetoothOn() -> publish(HidState.Error("Bluetooth is turned off."), registered = false, detail = null)
@@ -98,8 +106,9 @@ class BluetoothHidManager(
             }
             registerTimeoutJob?.cancel()
             registerSent = true
-            if (device != null) {
-                connectedDevice = device
+            registerAttempt = 0
+            if (device != null && connectionStateOf(device) == BluetoothProfile.STATE_CONNECTED) {
+                assignHost(device)
                 publish(HidState.Connected(device.toHost()), registered = true, detail = null)
                 HidLog.i("Mac connected")
                 pendingReconnect = null
@@ -170,7 +179,7 @@ class BluetoothHidManager(
         override fun onVirtualCableUnplug(device: BluetoothDevice?) {
             HidLog.i("Mac disconnected")
             noteCallback("onVirtualCableUnplug")
-            connectedDevice = null
+            assignHost(null)
             if (_snapshot.value.registered) {
                 publish(HidState.Disconnected, registered = true, detail = null)
             }
@@ -194,7 +203,7 @@ class BluetoothHidManager(
             proxy.value = null
             profileRequested = false
             registerSent = false
-            connectedDevice = null
+            assignHost(null)
             HidLog.i("HID profile disconnected")
             updateDebug { it.copy(profileProxyAcquired = false, hidRegistered = false) }
             publish(HidState.Error("The Bluetooth HID profile disconnected."), registered = false, detail = null)
@@ -209,7 +218,7 @@ class BluetoothHidManager(
                     val enabled = state == BluetoothAdapter.STATE_ON
                     updateDebug { it.copy(bluetoothEnabled = enabled) }
                     if (state == BluetoothAdapter.STATE_OFF || state == BluetoothAdapter.STATE_TURNING_OFF) {
-                        connectedDevice = null
+                        assignHost(null)
                         registerSent = false
                         publish(HidState.Error("Bluetooth is turned off."), registered = false, detail = null)
                     }
@@ -284,6 +293,16 @@ class BluetoothHidManager(
 
     fun expectNextBond() {
         expectBond = true
+        bondTimeoutJob?.cancel()
+        bondTimeoutJob = scope.launch {
+            delay(BOND_TIMEOUT_MS)
+            expectBond = false
+        }
+    }
+
+    fun clearExpectBond() {
+        expectBond = false
+        bondTimeoutJob?.cancel()
     }
 
     suspend fun enableKeyboardMode(lastAddress: String?) {
@@ -322,7 +341,8 @@ class BluetoothHidManager(
         }
         if (!keyboardMode) return
         if (ready == null) {
-            publish(HidState.Unavailable, registered = false, detail = HID_UNSUPPORTED_MESSAGE)
+            profileRequested = false
+            publish(HidState.Error(HID_PROFILE_TIMEOUT_MESSAGE), registered = false, detail = null)
             return
         }
         registerIfNeeded()
@@ -333,7 +353,10 @@ class BluetoothHidManager(
 
     fun disableKeyboardMode() {
         keyboardMode = false
-        expectBond = false
+        connectEpoch++
+        registerEpoch++
+        clearExpectBond()
+        profileRequested = false
         pendingReconnect = null
         registerTimeoutJob?.cancel()
         connectTimeoutJob?.cancel()
@@ -346,12 +369,13 @@ class BluetoothHidManager(
             }
         }
         registerSent = false
-        connectedDevice = null
+        assignHost(null)
         publish(HidState.Disconnected, registered = false, detail = null)
     }
 
     fun reconnect(address: String) {
         if (closed) return
+        connectEpoch++
         if (!keyboardMode && !_snapshot.value.registered) {
             publish(
                 HidState.Error("Enable Keyboard Mode before reconnecting."),
@@ -366,11 +390,12 @@ class BluetoothHidManager(
     }
 
     fun disconnect() {
+        connectEpoch++
         connectTimeoutJob?.cancel()
         pendingReconnect = null
         val hid = proxy.value
         val device = connectedDevice
-        connectedDevice = null
+        assignHost(null)
         if (_snapshot.value.registered) {
             publish(HidState.Disconnected, registered = true, detail = null)
         }
@@ -441,8 +466,12 @@ class BluetoothHidManager(
         closed = true
         reportsClosed = true
         keyboardMode = false
+        connectEpoch++
+        registerEpoch++
+        assignHost(null)
         registerTimeoutJob?.cancel()
         connectTimeoutJob?.cancel()
+        bondTimeoutJob?.cancel()
         scope.cancel()
         val hid = proxy.value
         if (hid != null) {
@@ -471,6 +500,12 @@ class BluetoothHidManager(
     }
 
     override suspend fun releaseAll(): Boolean = tapper.releaseAll()
+
+    override fun consumeLastTapOutcome(): local.btkeyboard.typing.TapOutcome = tapper.consumeLastTapOutcome()
+
+    override fun connectedAddress(): String? = connectedDevice?.let { safeAddress(it) }
+
+    override fun transportGeneration(): Int = generation
 
     private suspend fun registerIfNeeded() {
         val hid = proxy.value ?: return
@@ -525,21 +560,41 @@ class BluetoothHidManager(
             RegisterOutcome.REJECTED -> {
                 registerSent = false
                 HidLog.i("registerApp returned false")
-                publish(HidState.Error(HID_UNSUPPORTED_MESSAGE), registered = false, detail = null)
+                if (!scheduleRegisterRetry()) {
+                    registerAttempt = 0
+                    publish(HidState.Error(HID_REGISTER_FAILED_MESSAGE), registered = false, detail = null)
+                }
             }
         }
     }
 
     private fun armRegisterTimeout() {
         registerTimeoutJob?.cancel()
+        val epoch = registerEpoch
         registerTimeoutJob = scope.launch {
             delay(REGISTER_TIMEOUT_MS)
-            if (keyboardMode && !_snapshot.value.registered) {
-                registerSent = false
-                HidLog.i("registerApp timed out")
-                publish(HidState.Error(HID_UNSUPPORTED_MESSAGE), registered = false, detail = null)
+            if (epoch != registerEpoch || !keyboardMode || _snapshot.value.registered) return@launch
+            registerSent = false
+            HidLog.i("registerApp timed out")
+            if (!scheduleRegisterRetry()) {
+                registerAttempt = 0
+                publish(HidState.Error(HID_REGISTER_TIMEOUT_MESSAGE), registered = false, detail = null)
             }
         }
+    }
+
+    private fun scheduleRegisterRetry(): Boolean {
+        if (!keyboardMode || registerAttempt + 1 >= MAX_FOREGROUND_ATTEMPTS) return false
+        registerAttempt += 1
+        val epoch = registerEpoch
+        val wait = RETRY_BACKOFF_MS * registerAttempt
+        registerTimeoutJob?.cancel()
+        registerTimeoutJob = scope.launch {
+            delay(wait)
+            if (epoch != registerEpoch || !keyboardMode || _snapshot.value.registered) return@launch
+            registerIfNeeded()
+        }
+        return true
     }
 
     private fun requestProfile(): Boolean {
@@ -563,12 +618,13 @@ class BluetoothHidManager(
         return true
     }
 
-    private fun connectNow(address: String) {
+    private fun connectNow(address: String, attempt: Int = 1, epoch: Int = connectEpoch) {
+        if (epoch != connectEpoch) return
         pendingReconnect = null
         val hid = proxy.value
         val bt = adapter
         if (hid == null || bt == null) {
-            publish(HidState.Error(HID_UNSUPPORTED_MESSAGE), registered = _snapshot.value.registered, detail = null)
+            publish(HidState.Error(HID_NOT_READY_MESSAGE), registered = _snapshot.value.registered, detail = null)
             return
         }
         if (!BluetoothAdapter.checkBluetoothAddress(address)) {
@@ -603,7 +659,7 @@ class BluetoothHidManager(
             BluetoothProfile.STATE_DISCONNECTED
         }
         if (existing == BluetoothProfile.STATE_CONNECTED) {
-            connectedDevice = device
+            assignHost(device)
             publish(HidState.Connected(device.toHost()), registered = true, detail = null)
             HidLog.i("Mac connected")
             return
@@ -616,28 +672,43 @@ class BluetoothHidManager(
             false
         }
         if (!sent) {
-            publish(
-                HidState.Error(
-                    "Could not start the HID connection. On the Mac, toggle Bluetooth, then tap Reconnect Mac.",
-                ),
-                registered = true,
-                detail = null,
-            )
+            if (!scheduleConnectRetry(address, attempt, epoch, device.toHost().name)) {
+                publish(
+                    HidState.Error(
+                        "Could not start the connection to ${device.toHost().name}. Tap Retry.",
+                    ),
+                    registered = true,
+                    detail = null,
+                )
+            }
             return
         }
         connectTimeoutJob?.cancel()
         connectTimeoutJob = scope.launch {
             delay(CONNECT_TIMEOUT_MS)
-            if (_snapshot.value.state is HidState.Connecting) {
+            if (epoch != connectEpoch || _snapshot.value.state !is HidState.Connecting) return@launch
+            if (!scheduleConnectRetry(address, attempt, epoch, device.toHost().name)) {
                 publish(
                     HidState.Error(
-                        "Connection timed out. On the Mac, toggle Bluetooth, then tap Reconnect Mac.",
+                        "Could not reconnect to ${device.toHost().name}. Tap Retry.",
                     ),
                     registered = true,
                     detail = null,
                 )
             }
         }
+    }
+
+    private fun scheduleConnectRetry(address: String, attempt: Int, epoch: Int, name: String): Boolean {
+        if (attempt >= MAX_FOREGROUND_ATTEMPTS || epoch != connectEpoch || !keyboardMode) return false
+        connectTimeoutJob?.cancel()
+        connectTimeoutJob = scope.launch {
+            delay(RETRY_BACKOFF_MS * attempt)
+            if (epoch != connectEpoch || !keyboardMode) return@launch
+            HidLog.i("connect retry $attempt $name")
+            connectNow(address, attempt + 1, epoch)
+        }
+        return true
     }
 
     private fun adoptAlreadyConnected() {
@@ -648,7 +719,7 @@ class BluetoothHidManager(
             HidLog.e("getConnectedDevices", error)
             null
         } ?: return
-        connectedDevice = device
+        assignHost(device)
         publish(HidState.Connected(device.toHost()), registered = true, detail = null)
         HidLog.i("Mac connected")
     }
@@ -665,7 +736,7 @@ class BluetoothHidManager(
             BluetoothProfile.STATE_CONNECTED -> {
                 if (!keyboardMode || device == null) return
                 connectTimeoutJob?.cancel()
-                connectedDevice = device
+                assignHost(device)
                 publish(HidState.Connected(device.toHost()), registered = true, detail = null)
                 HidLog.i("Mac connected")
             }
@@ -681,7 +752,7 @@ class BluetoothHidManager(
                 val active = current?.let { safeAddress(it) }
                 if (incoming != null && active != null && incoming != "unknown" && incoming != active) return
                 connectTimeoutJob?.cancel()
-                connectedDevice = null
+                assignHost(null)
                 HidLog.i("Mac disconnected")
                 if (_snapshot.value.registered) {
                     publish(HidState.Disconnected, registered = true, detail = null)
@@ -690,10 +761,15 @@ class BluetoothHidManager(
         }
     }
 
-    private fun sendReportBlocking(report: ByteArray): Boolean {
+    private fun sendReportBlocking(report: ByteArray, pinned: String?): Boolean {
         val hid = proxy.value
         val device = connectedDevice
         if (hid == null || device == null || !_snapshot.value.registered) {
+            recordSend(report, false)
+            return false
+        }
+        val address = safeAddress(device)
+        if (pinned != null && pinned != address) {
             recordSend(report, false)
             return false
         }
@@ -713,16 +789,8 @@ class BluetoothHidManager(
         recordSend(report, ok)
         if (HidReport.isRelease(report)) {
             HidLog.i(if (ok) "release report sent" else "release report sent result=false")
-        } else {
-            val keycode = report.getOrNull(2)?.toInt()?.and(0xFF) ?: 0
-            val modifier = report.getOrNull(0)?.toInt()?.and(0xFF) ?: 0
-            HidLog.i(
-                if (ok) {
-                    "report sent keycode=$keycode modifier=$modifier"
-                } else {
-                    "report sent keycode=$keycode modifier=$modifier result=false"
-                },
-            )
+        } else if (!ok) {
+            HidLog.i("report rejected")
         }
         return ok
     }
@@ -731,9 +799,9 @@ class BluetoothHidManager(
         val key = if (HidReport.isRelease(report)) {
             "release"
         } else {
-            val keycode = report.getOrNull(2)?.toInt()?.and(0xFF) ?: 0
+            val usage = report.getOrNull(2)?.toInt()?.and(0xFF) ?: 0
             val modifier = report.getOrNull(0)?.toInt()?.and(0xFF) ?: 0
-            "keycode=$keycode modifier=$modifier"
+            "usage=$usage modifier=$modifier"
         }
         updateDebug { it.copy(lastSendReportResult = ok.toString(), lastHidKey = key) }
     }
@@ -748,7 +816,7 @@ class BluetoothHidManager(
         }
         try {
             if (Build.VERSION.SDK_INT >= 33) {
-                appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                appContext.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
             } else {
                 @SuppressLint("UnspecifiedRegisterReceiverFlag")
                 appContext.registerReceiver(receiver, filter)
@@ -870,5 +938,27 @@ class BluetoothHidManager(
         const val PROFILE_TIMEOUT_MS = 8_000L
         const val REGISTER_TIMEOUT_MS = 8_000L
         const val CONNECT_TIMEOUT_MS = 15_000L
+        const val BOND_TIMEOUT_MS = 5 * 60 * 1000L
+        const val MAX_FOREGROUND_ATTEMPTS = 3
+        const val RETRY_BACKOFF_MS = 2_000L
+    }
+
+    private fun assignHost(device: BluetoothDevice?) {
+        val previousAddress = connectedDevice?.let { safeAddress(it) }
+        val nextAddress = device?.let { safeAddress(it) }
+        connectedDevice = device
+        if (previousAddress != nextAddress) {
+            generation += 1
+            protocol.releaseInput()
+        }
+    }
+
+    private fun connectionStateOf(device: BluetoothDevice): Int {
+        val hid = proxy.value ?: return BluetoothProfile.STATE_DISCONNECTED
+        return try {
+            hid.getConnectionState(device)
+        } catch (_: Exception) {
+            BluetoothProfile.STATE_DISCONNECTED
+        }
     }
 }

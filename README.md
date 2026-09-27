@@ -7,7 +7,7 @@ Classic Bluetooth HID (`BluetoothHidDevice`) is the public API that makes macOS 
 ## Requirements
 
 - Android 9 or newer (API 28). `BluetoothHidDevice` was added in that release.
-- A phone whose firmware actually implements the HID Device profile. Most Pixels do. Many Samsung phones do not.
+- A phone whose firmware implements the HID Device profile. That varies by model and Android build. If Enable Keyboard Mode says the profile is unsupported, this app cannot create a keyboard on that phone. A timeout or a failed registration is a different, retryable error.
 - A Mac with Bluetooth. No companion app is installed on the Mac.
 - The phone stays on this app's screen while it is registered and while it is typing. Android unregisters a HID device app that leaves the foreground.
 
@@ -24,14 +24,16 @@ app/src/main/java/local/btkeyboard/
     HidReport.kt                  8-byte report layout
     HidHostProtocol.kt            GET_REPORT, SET_REPORT, and LED interrupt replies
     HidState.kt                   connection state shown by the UI
+    MacChords.kt                  Command shortcuts and navigation
   typing/
-    HidTapper.kt                  key-down, hold, all-zero release
-    HidTypingEngine.kt            character queue, pause, resume, cancel
+    HidTapper.kt                  key-down, hold, all-zero release, pinned host
+    HidTypingEngine.kt            checkpoints, pause, resume, cancel
     TypingTimingEngine.kt         fixed, random, and natural timing
     NaturalTypingTimingEngine.kt  WPM rhythm, drift, jitter, punctuation pauses
+    LiveInputReducer.kt           committed live input, no speculative deletes
     TypingSettings.kt             mode, delays, and natural settings
     TextNormalizer.kt             curly quotes, dashes, ellipsis, nbsp
-  ui/                             Type, Devices, Settings, Debug
+  ui/                             Keyboard (Live and Text Sender), Devices, Settings
   viewmodel/KeyboardViewModel.kt
   storage/PreferencesRepository.kt
 app/src/test/java/local/btkeyboard/   JVM tests for reports, mapping, timing, and policy
@@ -84,7 +86,9 @@ Three timing styles are available and can be compared on the Type and Settings s
 - **Random** picks a new delay between the minimum and the maximum, inclusive, for every character.
 - **Natural** (the default for a new install) paces keys around a words-per-minute target. One word is five characters, including spaces, so 60 WPM is a 200 ms baseline. A short-term rhythm eases between nearby speeds instead of drawing an unrelated delay for every key, with a small jitter, slightly longer gaps at spaces, and longer pauses at punctuation, newlines, and paragraph breaks. An occasional extra pause can be turned off. Natural mode does not insert typos. The characters that are sent match the normalized source text.
 
-Pause keeps the current natural rhythm and continues at the same character. Stop, disconnect, and leaving the app cancel the coroutine, send the zero report (including when Shift was held), and leave the text and progress in place. A new run starts a fresh rhythm. The Debug screen can generate a timing preview for a fixed sample without transmitting it.
+Pause keeps the current natural rhythm and continues at the same character. Stop does not rewind to the start: it keeps the checkpoint and offers **Send remaining** and **Start over**. Disconnect and leaving the app cancel the coroutine and attempt a zero report. That is an interruption, not a pause, and typing does not start again until you choose Send remaining. A new run starts a fresh rhythm. Developer tools, under Settings, can generate a timing preview for a fixed sample without transmitting it.
+
+The Keyboard screen has two workspaces. **Live** sends text as the phone keyboard commits it. **Text Sender** holds a draft. **Send Now** types that draft at a fixed 8 ms hold and 20 ms gap. **Type Naturally** uses the natural rhythm (Careful 45, Normal 65, Fast 85, or Custom). Paste Android edits the draft. Paste on Mac sends Command-V to the computer. Copy does not write the Android clipboard.
 
 Characters that are not on a US keyboard are not sent as their code point. With normalization on (the default):
 
@@ -94,7 +98,7 @@ Characters that are not on a US keyboard are not sent as their code point. With 
 - `…` becomes three `.` keystrokes
 - non-breaking space becomes a normal space
 
-Anything still unsupported follows the selected policy. The default replaces it with `?`. The other choices are to skip it, or to stop and show the character. Emoji and non-Latin letters are unsupported on purpose. There is no macOS Unicode hex input in this version.
+Anything still unsupported follows the selected policy. A new install asks you to review those characters before a transfer. Stored choices of skip, replace with `?`, or stop are kept. Emoji and non-Latin letters are unsupported on purpose. There is no macOS Unicode hex input in this version. Newlines and tabs are real Enter and Tab keys.
 
 ## Build and test
 
@@ -139,22 +143,24 @@ The app does not request an internet permission. Android may still show a normal
 4. Tap **Pair New Device** and accept the discoverable prompt (up to 300 seconds).
 5. On the Mac open **System Settings → Bluetooth** and select the phone's Bluetooth name.
 6. Accept the pairing dialog on the phone. The app does not confirm pairing silently.
-7. macOS often opens Keyboard Setup Assistant. If it asks for the key to the right of Left Shift, tap **Send Z (keyboard setup)** on the Devices tab. That is the ANSI Z key. The public HID API has no country-code field, so macOS has to ask.
-8. Open TextEdit, click an empty document, and switch to the Debug tab.
+7. macOS often opens Keyboard Setup Assistant. If it asks for the key to the right of Left Shift, tap **Send Z (keyboard setup)** on the Devices screen. That is an unshifted ANSI Z. The public HID API has no country-code field, so macOS has to ask.
+8. Open TextEdit, click an empty document, and open Settings → Developer.
 9. Tap **Send "a"**. TextEdit should receive the letter `a`, not a paste.
 10. Then try **Send "A"**, **Send "Hello"**, and **Send Enter**.
-11. On the Type tab, paste a paragraph, choose Fixed, Random, or Natural, and tap **Type on Mac**.
+11. On Keyboard → Text Sender, paste a paragraph and tap **Send Now** or **Type Naturally**. Live is the default workspace after you open the app.
 
-The Devices tab lists bonded devices. Pick the computer if more than one device is paired. The last address is stored and reused the next time Keyboard Mode starts. **Reconnect Mac** connects only to a device that is already bonded.
+The Devices screen lists computers first, then other paired devices. Pick the computer if more than one device is paired. The app will not switch computers during a transfer. The last address is stored and reused the next time Keyboard Mode starts, unless you tapped Disconnect. Disconnect is remembered across a cold start, so the phone does not reconnect until you ask. **Reconnect** connects only to a device that is already bonded.
 
-Do not switch away from the app during a transfer. Android drops the HID registration in the background. The screen stays on while a transfer is running or paused.
+Do not switch away from the app during a transfer. Android drops the HID registration in the background. The screen stays on while a transfer is running, pausing, or paused. Caps Lock is shown from the host LED. The app does not press Caps Lock itself.
+
+These unit tests do not include a physical phone, a Mac, or a real input method. A TextEdit check still has to be done on hardware.
 
 ## Troubleshooting
 
 ### Samsung
 
 - Open Debug. If **HID_DEVICE profile proxy acquired** stays `false`, or Enable Keyboard Mode shows the unsupported-firmware sentence, this phone's Bluetooth stack does not implement the HID device role. That is a firmware limit. The app cannot work around it with public APIs.
-- Some Samsung models acquire the proxy and then `registerApp` returns false or never calls `onAppStatusChanged`. The app treats that the same way and shows the unsupported message after a few seconds instead of crashing.
+- Some phones acquire the proxy and then `registerApp` returns false or never calls `onAppStatusChanged`. That is reported as a registration failure you can retry. It is not the same message as a missing HID Device profile.
 - A Samsung phone that does support HID can still drop registration when the screen turns off or the app is backgrounded. Keep the activity visible.
 
 ### Pixel
@@ -170,7 +176,7 @@ Do not switch away from the app during a transfer. Android drops the HID registr
 - **Nearby devices permission denied.** On Android 12 and newer the app needs Bluetooth connect and Bluetooth advertise. It does not request Bluetooth scan.
 - **Bluetooth is turned off.** Turn it on from the system prompt or Quick Settings, then tap Enable again.
 - **Discoverable mode was declined.** The Mac cannot see the phone until that prompt is accepted.
-- **sendReport returned false.** The Mac is not in the connected HID state, or the stack rejected the report. Typing stops, a zero report is attempted, and the text and index are kept. Reconnect, then Resume.
+- **A HID report was not accepted.** The Mac is not in the connected HID state, or the stack rejected the report. Typing stops, a release is attempted, and the text and checkpoint are kept. Reconnect, then choose Send remaining. The app does not continue on its own.
 - **A modifier is stuck on the Mac.** Tap **Send key release** on the Debug tab, or Stop. Both send eight zero bytes. Disconnect and disabling Keyboard Mode send that release before they drop the link. If a key is still stuck after the phone is gone, toggle Bluetooth on the Mac.
 - **Wrong characters.** macOS is using a layout other than US ANSI. Remove the keyboard and pair again, and answer the setup assistant with Send Z.
 - **The phone disappeared while the Mac was pairing.** The discoverable window is 300 seconds, and a system dialog can unregister HID until the app is resumed. The app registers again when it returns to the foreground. If the Mac shows the phone but not as a keyboard, forget it and pair once more with the app visible.
@@ -179,4 +185,4 @@ Do not switch away from the app during a transfer. Android drops the HID registr
 
 ## What is stored
 
-Typing delays, the unsupported-character policy, theme, normalization, and the last Bluetooth address are stored on the phone. The text box is kept in memory only, unless **Remember text on this phone** is turned on. Nothing is uploaded. Logcat records HID state and keycodes, never the pasted text.
+Typing delays, the unsupported-character policy, theme, normalization, the last Bluetooth address, whether keyboard mode was requested, and whether you disconnected on purpose are stored on the phone. The draft is kept in memory only, unless **Remember text on this phone** is turned on. Turning that off deletes the saved draft immediately. Nothing is uploaded. Logcat records connection state, not the keys that were typed. The Developer screen can show the last report locally while the app is open.

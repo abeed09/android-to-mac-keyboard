@@ -21,11 +21,13 @@ private val Context.dataStore by preferencesDataStore(name = "hid_keyboard")
 data class StoredPreferences(
     val settings: TypingSettings = TypingSettings(),
     val normalize: Boolean = true,
-    val unsupportedPolicy: UnsupportedPolicy = UnsupportedPolicy.REPLACE_WITH_QUESTION,
+    val unsupportedPolicy: UnsupportedPolicy = UnsupportedPolicy.REVIEW,
     val rememberText: Boolean = false,
     val savedText: String = "",
     val lastDeviceAddress: String? = null,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val keyboardDesired: Boolean = false,
+    val reconnectSuppressed: Boolean = false,
 )
 
 /**
@@ -37,7 +39,7 @@ class PreferencesRepository(private val context: Context) {
         val prefs = context.dataStore.data.first()
         val policy = prefs[POLICY]?.let { name ->
             UnsupportedPolicy.entries.firstOrNull { it.name == name }
-        } ?: UnsupportedPolicy.REPLACE_WITH_QUESTION
+        } ?: UnsupportedPolicy.REVIEW
         val remember = prefs[REMEMBER] ?: false
         val storedMode = prefs[TIMING_MODE]
         val storedRandom = prefs[RANDOMIZE]
@@ -77,6 +79,8 @@ class PreferencesRepository(private val context: Context) {
             savedText = if (remember) prefs[SAVED_TEXT].orEmpty() else "",
             lastDeviceAddress = prefs[LAST_DEVICE],
             themeMode = ThemeMode.fromStored(prefs[THEME]),
+            keyboardDesired = prefs[KEYBOARD_DESIRED] ?: false,
+            reconnectSuppressed = prefs[RECONNECT_SUPPRESSED] ?: false,
         )
     }
 
@@ -114,6 +118,8 @@ class PreferencesRepository(private val context: Context) {
             } else {
                 editor.remove(SAVED_TEXT)
             }
+            editor[KEYBOARD_DESIRED] = stored.keyboardDesired
+            editor[RECONNECT_SUPPRESSED] = stored.reconnectSuppressed
         }
     }
 
@@ -140,5 +146,7 @@ class PreferencesRepository(private val context: Context) {
         val OCCASIONAL_PAUSES = booleanPreferencesKey("occasional_pauses")
         val OCCASIONAL_FREQUENCY = stringPreferencesKey("occasional_frequency")
         val NATURAL_PRESET = stringPreferencesKey("natural_preset")
+        val KEYBOARD_DESIRED = booleanPreferencesKey("keyboard_desired")
+        val RECONNECT_SUPPRESSED = booleanPreferencesKey("reconnect_suppressed")
     }
 }

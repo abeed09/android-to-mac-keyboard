@@ -6,6 +6,7 @@ enum class UnsupportedPolicy {
     SKIP,
     REPLACE_WITH_QUESTION,
     STOP,
+    REVIEW,
 }
 
 data class TypingSettings(

@@ -93,7 +93,9 @@ class MainActivity : ComponentActivity() {
             val view = LocalView.current
             DisposableEffect(state.phase) {
                 val window = view.context.findAndroidActivity()?.window
-                val keepOn = state.phase == TypingPhase.TYPING || state.phase == TypingPhase.PAUSED
+                val keepOn = state.phase == TypingPhase.TYPING ||
+                    state.phase == TypingPhase.PAUSING ||
+                    state.phase == TypingPhase.PAUSED
                 if (keepOn) {
                     window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {

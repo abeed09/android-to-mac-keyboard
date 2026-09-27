@@ -35,7 +35,7 @@ fun DebugScreen(state: KeyboardUiState, viewModel: KeyboardViewModel) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Debug", style = MaterialTheme.typography.headlineSmall)
+        Text("Developer", style = MaterialTheme.typography.headlineSmall)
         Text(
             "Focus an empty TextEdit document on the Mac, then tap Send \"a\". You should see the letter a before pasting a long block.",
             style = MaterialTheme.typography.bodyMedium,

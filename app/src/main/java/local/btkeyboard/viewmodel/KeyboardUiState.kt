@@ -4,6 +4,7 @@ import local.btkeyboard.BuildConfig
 import local.btkeyboard.bluetooth.BondedDeviceUi
 import local.btkeyboard.bluetooth.HidState
 import local.btkeyboard.model.ThemeMode
+import local.btkeyboard.typing.OutputCheckpoint
 import local.btkeyboard.typing.TypingSettings
 import local.btkeyboard.typing.TypingTimingMode
 import local.btkeyboard.typing.UnsupportedPolicy
@@ -11,7 +12,21 @@ import local.btkeyboard.typing.UnsupportedPolicy
 enum class TypingPhase {
     IDLE,
     TYPING,
+    PAUSING,
     PAUSED,
+    INTERRUPTED,
+    COMPLETED,
+}
+
+enum class KeyboardWorkspace {
+    LIVE,
+    TEXT_SENDER,
+}
+
+enum class TransferKind {
+    NONE,
+    SEND_NOW,
+    NATURAL,
 }
 
 data class UnsupportedStop(
@@ -51,6 +66,7 @@ data class KeyboardUiState(
     val text: String = "",
     val phase: TypingPhase = TypingPhase.IDLE,
     val index: Int = 0,
+    val checkpoint: OutputCheckpoint = OutputCheckpoint(),
     val settings: TypingSettings = TypingSettings(
         randomizeDelay = false,
         timingMode = TypingTimingMode.NATURAL,
@@ -62,7 +78,7 @@ data class KeyboardUiState(
     val holdMaxText: String = "16",
     val timingPreview: List<String> = emptyList(),
     val normalize: Boolean = true,
-    val unsupportedPolicy: UnsupportedPolicy = UnsupportedPolicy.REPLACE_WITH_QUESTION,
+    val unsupportedPolicy: UnsupportedPolicy = UnsupportedPolicy.REVIEW,
     val rememberText: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val banner: String? = null,
@@ -70,16 +86,38 @@ data class KeyboardUiState(
     val bondedDevices: List<BondedDeviceUi> = emptyList(),
     val selectedAddress: String? = null,
     val debug: DebugUi = DebugUi(),
+    val workspace: KeyboardWorkspace = KeyboardWorkspace.LIVE,
+    val transferKind: TransferKind = TransferKind.NONE,
+    val pendingReview: Boolean = false,
+    val planSummary: String = "",
+    val planNewlines: Int = 0,
+    val planTabs: Int = 0,
+    val reviewIssues: List<String> = emptyList(),
+    val selectionStart: Int = 0,
+    val selectionEnd: Int = 0,
+    val liveComposition: String = "",
+    val liveNote: String? = null,
+    val armedModifiers: String = "",
+    val capsLockOn: Boolean = false,
+    val keyboardDesired: Boolean = false,
+    val reconnectSuppressed: Boolean = false,
+    val inputPaused: Boolean = false,
 ) {
     val connected: Boolean
         get() = hidRegistered && hidState is HidState.Connected
 
+    val transferActive: Boolean
+        get() = phase == TypingPhase.TYPING || phase == TypingPhase.PAUSING || phase == TypingPhase.PAUSED
+
     val textLocked: Boolean
-        get() = phase != TypingPhase.IDLE || index in 1 until text.length
+        get() = transferActive
 
     val remaining: Int
         get() = (text.length - index).coerceAtLeast(0)
 
     val progressFraction: Float
         get() = if (text.isEmpty()) 0f else (index.toFloat() / text.length.toFloat()).coerceIn(0f, 1f)
+
+    val directKeysAllowed: Boolean
+        get() = connected && !transferActive
 }

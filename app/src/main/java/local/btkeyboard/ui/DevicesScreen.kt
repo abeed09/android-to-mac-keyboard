@@ -34,7 +34,7 @@ fun DevicesScreen(state: KeyboardUiState, viewModel: KeyboardViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Devices", style = MaterialTheme.typography.headlineSmall)
-        StatusLine(state.hidRegistered, if (state.hidRegistered) "HID registered" else "Bluetooth HID not registered")
+        StatusLine(state.hidRegistered, if (state.hidRegistered) "Keyboard ready" else "Keyboard not ready")
         StatusLine(state.connected, if (state.connected) "${state.connectedName} connected" else "No computer connected")
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -68,37 +68,56 @@ fun DevicesScreen(state: KeyboardUiState, viewModel: KeyboardViewModel) {
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Disconnect") }
         Button(
-            onClick = { viewModel.sendImmediateChar('Z') },
-            enabled = state.connected,
+            onClick = viewModel::sendSetupZ,
+            enabled = state.connected && state.directKeysAllowed,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Send Z (keyboard setup)") }
-        Text("Paired devices", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Send Z types an unshifted Z for Keyboard Setup Assistant.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val computers = state.bondedDevices.filter { it.isComputer }
+        val others = state.bondedDevices.filter { !it.isComputer }
         if (state.bondedDevices.isEmpty()) {
             Text("No paired devices yet. Pair from the Mac after Keyboard Mode is on.")
-        } else {
-            state.bondedDevices.forEach { device ->
-                val selected = device.address == state.selectedAddress
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectable(
-                            selected = selected,
-                            onClick = { viewModel.selectDevice(device.address) },
-                            role = Role.RadioButton,
-                        )
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = selected, onClick = { viewModel.selectDevice(device.address) })
-                    Column {
-                        Text(device.name)
-                        Text(
-                            "${if (device.isComputer) "Computer" else "Device"} · ${device.bondState} · ${device.address}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
+        }
+        if (computers.isNotEmpty()) {
+            Text("Computers", style = MaterialTheme.typography.titleMedium)
+            computers.forEach { device -> DeviceRow(device, state, viewModel) }
+        }
+        if (others.isNotEmpty()) {
+            Text("Other paired devices", style = MaterialTheme.typography.titleMedium)
+            others.forEach { device -> DeviceRow(device, state, viewModel) }
+        }
+    }
+}
+
+@Composable
+private fun DeviceRow(
+    device: local.btkeyboard.bluetooth.BondedDeviceUi,
+    state: KeyboardUiState,
+    viewModel: KeyboardViewModel,
+) {
+    val selected = device.address == state.selectedAddress
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(
+                selected = selected,
+                onClick = { viewModel.selectDevice(device.address) },
+                role = Role.RadioButton,
+            )
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = { viewModel.selectDevice(device.address) })
+        Column {
+            Text(device.name.ifBlank { "Unknown device" })
+            Text(
+                "${if (device.isComputer) "Computer" else "Device"} · ${device.bondState}",
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }

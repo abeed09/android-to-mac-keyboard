@@ -32,6 +32,7 @@ class ProjectPolicyTest {
             assertFalse(file.path, text.contains("setPrimaryClip"))
             assertFalse(file.path, text.contains("AccessibilityService"))
             assertFalse(file.path, text.contains("KEYCODE_PASTE"))
+            assertFalse(file.path, text.contains("keycode="))
             if (text.contains("ClipboardManager")) clipboardFiles += file.name
         }
         assertEqualsOnlyClipboardAccess(clipboardFiles)
