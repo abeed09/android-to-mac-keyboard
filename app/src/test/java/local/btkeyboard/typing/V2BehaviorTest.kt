@@ -61,21 +61,53 @@ class V2BehaviorTest {
     }
 
     @Test
-    fun liveReducerKeepsCompositionLocalUntilCommit() {
-        val composing = LiveSession().reduce(LiveCommand.SetComposing("he"))
-        assertEquals("he", composing.session.composition)
-        assertEquals("", composing.sendText)
+    fun composingTextIsSentAsItGrowsAndIsNotSentAgainWhenFinished() {
+        val first = LiveSession().reduce(LiveCommand.SetComposing("h"))
+        assertEquals("h", first.sendText)
+        assertEquals(0, first.remoteBackspaces)
+        assertEquals("h", first.session.streamed)
 
-        val committed = composing.session.reduce(LiveCommand.Commit("he"))
-        assertEquals("he", committed.sendText)
-        assertEquals("", committed.session.composition)
-        assertEquals("he", committed.session.recentlySent)
+        val second = first.session.reduce(LiveCommand.SetComposing("he"))
+        assertEquals("e", second.sendText)
+        assertEquals("he", second.session.streamed)
 
-        val duplicate = committed.session.reduce(LiveCommand.FinishComposing)
+        val back = second.session.reduce(LiveCommand.SetComposing("h"))
+        assertEquals("", back.sendText)
+        assertEquals(1, back.remoteBackspaces)
+        assertEquals("h", back.session.streamed)
+
+        val restored = back.session.reduce(LiveCommand.SetComposing("he"))
+        val finished = restored.session.reduce(LiveCommand.FinishComposing)
+        assertEquals("", finished.sendText)
+        assertEquals(0, finished.remoteBackspaces)
+        assertEquals("", finished.session.composition)
+        assertEquals("he", finished.session.recentlySent)
+
+        val committedAgain = restored.session.reduce(LiveCommand.Commit("he"))
+        assertEquals("", committedAgain.sendText)
+        assertEquals("he", committedAgain.session.recentlySent)
+
+        val spaced = restored.session.reduce(LiveCommand.Commit("he "))
+        assertEquals(" ", spaced.sendText)
+        assertEquals("he ", spaced.session.recentlySent)
+
+        val duplicate = finished.session.reduce(LiveCommand.FinishComposing)
         assertEquals("", duplicate.sendText)
-
-        val matchingAgain = committed.session.reduce(LiveCommand.Commit("he"))
+        val matchingAgain = finished.session.reduce(LiveCommand.Commit("he"))
         assertEquals("", matchingAgain.sendText)
+
+        val nextLetter = matchingAgain.session.reduce(LiveCommand.Commit("hel"))
+        assertEquals("l", nextLetter.sendText)
+        assertEquals("hel", nextLetter.session.recentlySent)
+    }
+
+    @Test
+    fun composingAutocorrectRewritesOnlyTheOpenWord() {
+        val typed = LiveSession().reduce(LiveCommand.SetComposing("teh"))
+        val fixed = typed.session.reduce(LiveCommand.SetComposing("the"))
+        assertEquals(2, fixed.remoteBackspaces)
+        assertEquals("he", fixed.sendText)
+        assertEquals("the", fixed.session.streamed)
     }
 
     @Test
@@ -84,6 +116,12 @@ class V2BehaviorTest {
         assertEquals("hell", once.session.composition)
         assertEquals(0, once.remoteBackspaces)
         assertNull(once.blockedMessage)
+
+        val typed = LiveSession().reduce(LiveCommand.SetComposing("hello"))
+        val liveDelete = typed.session.reduce(LiveCommand.DeleteSurrounding(1, 0))
+        assertEquals("hell", liveDelete.session.composition)
+        assertEquals("hell", liveDelete.session.streamed)
+        assertEquals(1, liveDelete.remoteBackspaces)
 
         val remote = LiveSession(recentlySent = "word").reduce(LiveCommand.DeleteSurrounding(1, 0))
         assertEquals(1, remote.remoteBackspaces)

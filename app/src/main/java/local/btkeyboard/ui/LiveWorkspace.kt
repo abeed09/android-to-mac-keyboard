@@ -59,7 +59,7 @@ fun LiveWorkspace(
     val hintColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            "Tap the field to open the phone keyboard. Committed text is sent to the Mac. Suggestions that would rewrite already-sent text stay on the phone.",
+            "Tap the field to open the phone keyboard. Each letter is sent to the Mac as you type. A suggestion that would rewrite a finished word stays on the phone.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -82,9 +82,6 @@ fun LiveWorkspace(
                 .height(112.dp)
                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)),
         )
-        if (state.liveComposition.isNotEmpty()) {
-            Text("Pending: ${state.liveComposition}", style = MaterialTheme.typography.bodyMedium)
-        }
         state.liveNote?.let { note ->
             Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         }
