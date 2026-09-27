@@ -1,0 +1,104 @@
+package local.btkeyboard.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import local.btkeyboard.bluetooth.HidState
+import local.btkeyboard.viewmodel.KeyboardUiState
+import local.btkeyboard.viewmodel.KeyboardViewModel
+
+@Composable
+fun DevicesScreen(state: KeyboardUiState, viewModel: KeyboardViewModel) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Devices", style = MaterialTheme.typography.headlineSmall)
+        StatusLine(state.hidRegistered, if (state.hidRegistered) "HID registered" else "Bluetooth HID not registered")
+        StatusLine(state.connected, if (state.connected) "${state.connectedName} connected" else "No computer connected")
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Pair with a Mac", style = MaterialTheme.typography.titleMedium)
+                Text("1. Tap Enable Keyboard Mode, then Pair New Device.")
+                Text("2. Accept the Android discoverable prompt.")
+                Text("3. On the Mac open System Settings → Bluetooth and select this phone.")
+                Text("4. Accept the pairing dialog on the phone. macOS may then ask you to identify the keyboard.")
+                Text("5. If it asks for the key to the right of Shift, tap Send Z below, then open TextEdit.")
+                Text("The phone has to stay on this screen. Android drops HID registration in the background.")
+            }
+        }
+        if (state.hidRegistered) {
+            OutlinedButton(onClick = viewModel::disableKeyboardMode, modifier = Modifier.fillMaxWidth()) {
+                Text("Disable Keyboard Mode")
+            }
+        } else {
+            Button(onClick = viewModel::enableKeyboardMode, modifier = Modifier.fillMaxWidth()) {
+                Text("Enable Keyboard Mode")
+            }
+        }
+        Button(onClick = viewModel::pairNewDevice, modifier = Modifier.fillMaxWidth()) {
+            Text("Pair New Device")
+        }
+        OutlinedButton(onClick = viewModel::reconnect, modifier = Modifier.fillMaxWidth()) {
+            Text("Reconnect Mac")
+        }
+        OutlinedButton(
+            onClick = viewModel::disconnect,
+            enabled = state.connected || state.hidState is HidState.Connecting,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Disconnect") }
+        Button(
+            onClick = { viewModel.sendImmediateChar('Z') },
+            enabled = state.connected,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Send Z (keyboard setup)") }
+        Text("Paired devices", style = MaterialTheme.typography.titleMedium)
+        if (state.bondedDevices.isEmpty()) {
+            Text("No paired devices yet. Pair from the Mac after Keyboard Mode is on.")
+        } else {
+            state.bondedDevices.forEach { device ->
+                val selected = device.address == state.selectedAddress
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(
+                            selected = selected,
+                            onClick = { viewModel.selectDevice(device.address) },
+                            role = Role.RadioButton,
+                        )
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = selected, onClick = { viewModel.selectDevice(device.address) })
+                    Column {
+                        Text(device.name)
+                        Text(
+                            "${if (device.isComputer) "Computer" else "Device"} · ${device.bondState} · ${device.address}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
