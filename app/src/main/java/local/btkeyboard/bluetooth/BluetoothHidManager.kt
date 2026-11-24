@@ -36,8 +36,9 @@ import java.util.concurrent.Executors
 
 /**
  * Owns the HID Device profile proxy, SDP registration, and interrupt-channel reports.
- * Registration is dropped by Android when this app leaves the foreground, so the
- * activity must stay visible and call [enableKeyboardMode] again if that happens.
+ * Android drops the registration when this process falls below "visible" importance.
+ * [local.btkeyboard.service.KeyboardService] keeps it above that line while Keyboard Mode
+ * is on. If the registration is lost anyway, call [enableKeyboardMode] again.
  */
 @SuppressLint("MissingPermission")
 class BluetoothHidManager(
@@ -96,7 +97,7 @@ class BluetoothHidManager(
                     !bluetoothOn() -> publish(HidState.Error("Bluetooth is turned off."), registered = false, detail = null)
                     else -> publish(
                         HidState.Error(
-                            "Android unregistered the HID keyboard. Keep this app in the foreground, then tap Enable Keyboard Mode.",
+                            "Android unregistered the HID keyboard. Open this app, then tap Enable Keyboard Mode.",
                         ),
                         registered = false,
                         detail = null,

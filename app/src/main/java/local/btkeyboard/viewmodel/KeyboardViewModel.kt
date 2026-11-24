@@ -1,6 +1,9 @@
 package local.btkeyboard.viewmodel
 
 import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -31,6 +34,7 @@ import local.btkeyboard.bluetooth.charToHidKey
 import local.btkeyboard.bluetooth.modifierByte
 import local.btkeyboard.bluetooth.specialKey
 import local.btkeyboard.model.ThemeMode
+import local.btkeyboard.service.KeyboardService
 import local.btkeyboard.storage.PreferencesRepository
 import local.btkeyboard.storage.StoredPreferences
 import local.btkeyboard.typing.HidTypingEngine
@@ -62,8 +66,14 @@ sealed interface KeyboardEvent {
     data object RequestPermissions : KeyboardEvent
     data object RequestEnableBluetooth : KeyboardEvent
     data class RequestDiscoverable(val durationSeconds: Int) : KeyboardEvent
+    data object RequestNotifications : KeyboardEvent
 }
 
+/**
+ * Process-wide keyboard state. [local.btkeyboard.KeyboardApplication] owns the only
+ * instance, so the activity, [KeyboardService] and the floating bubble drive the same
+ * HID connection and the same transfer.
+ */
 class KeyboardViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = PreferencesRepository(application)
     private val hid = BluetoothHidManager(application)
@@ -76,6 +86,11 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
 
     private val eventsChannel = Channel<KeyboardEvent>(capacity = Channel.BUFFERED)
     val events = eventsChannel.receiveAsFlow()
+
+    private val _appVisible = MutableStateFlow(false)
+
+    /** True between the activity's onStart and onStop. The bubble hides while it is true. */
+    val appVisible: StateFlow<Boolean> = _appVisible.asStateFlow()
 
     private val liveQueue = Channel<LiveWork>(capacity = LIVE_QUEUE_CAPACITY)
     private var liveSession = LiveSession()
@@ -96,6 +111,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
     private var userStoppedConnection = false
     private var frozenSettings: TypingSettings? = null
     private var frozenPolicy: UnsupportedPolicy? = null
+    private var notificationsAsked = false
 
     init {
         viewModelScope.launch {
@@ -152,13 +168,14 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
                     selectedAddress = current.selectedAddress ?: stored.lastDeviceAddress,
                     keyboardDesired = stored.keyboardDesired,
                     reconnectSuppressed = stored.reconnectSuppressed,
+                    bubbleEnabled = stored.bubbleEnabled,
                 ).withPlan()
             }
             lastPersistedAddress = _ui.value.selectedAddress
             _ui.value.selectedAddress?.let { hid.selectAddress(it) }
             loaded = true
             if (keyboardDesired && !reconnectSuppressed) {
-                hid.enableKeyboardMode(_ui.value.selectedAddress)
+                startKeyboardMode()
             }
         }
     }
@@ -166,16 +183,85 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
     fun onHostVisible() {
         hid.refreshBluetoothState()
         if (keyboardDesired && !reconnectSuppressed) {
-            viewModelScope.launch { hid.enableKeyboardMode(_ui.value.selectedAddress) }
+            viewModelScope.launch { startKeyboardMode() }
         }
     }
 
     fun onHostHidden() {
+        // With the foreground service running, Android keeps the HID registration while
+        // other apps are in front, so a transfer carries on.
+        if (_ui.value.backgroundActive) return
         if (_ui.value.transferActive || typingJob?.isActive == true) {
             interruptKeepingProgress(
-                "Typing stopped because the app left the foreground. Android unregisters the Bluetooth keyboard in the background. Text and progress were kept. Typing will not start by itself.",
+                "Typing stopped because the app left the foreground before the background keyboard started. Text and progress were kept. Typing will not start by itself.",
             )
         }
+    }
+
+    fun setAppVisible(visible: Boolean) {
+        _appVisible.value = visible
+    }
+
+    /** Called by [KeyboardService] once it is in the foreground. */
+    fun onBackgroundStarted() {
+        _ui.update { it.copy(backgroundActive = true) }
+    }
+
+    /** Called by [KeyboardService] when it stops. */
+    fun onBackgroundStopped() {
+        _ui.update { it.copy(backgroundActive = false) }
+        if (!_appVisible.value && (_ui.value.transferActive || typingJob?.isActive == true)) {
+            interruptKeepingProgress(
+                "The background keyboard stopped. Text and progress were kept. Open the app, then choose Send remaining.",
+            )
+        }
+    }
+
+    fun setBubbleEnabled(enabled: Boolean) {
+        _ui.update { it.copy(bubbleEnabled = enabled) }
+        persistNow()
+        if (enabled) {
+            banner(
+                if (keyboardDesired) {
+                    "The bubble appears when you leave this app."
+                } else {
+                    "The bubble appears when Keyboard Mode is on and you leave this app."
+                },
+            )
+        }
+    }
+
+    /**
+     * Replaces the Text Sender draft with [value] and types it naturally. Used by the
+     * bubble's Type copied text button, where there is no draft editor to paste into.
+     */
+    fun typeCopiedText(value: String) {
+        if (_ui.value.transferActive || typingJob?.isActive == true) {
+            banner("Stop the current transfer first.")
+            return
+        }
+        if (!_ui.value.connected) {
+            banner("Connect a Mac before typing.")
+            return
+        }
+        frozenSettings = null
+        frozenPolicy = null
+        _ui.update {
+            it.copy(
+                workspace = KeyboardWorkspace.TEXT_SENDER,
+                text = value,
+                selectionStart = value.length,
+                selectionEnd = value.length,
+                index = 0,
+                checkpoint = OutputCheckpoint(),
+                phase = TypingPhase.IDLE,
+                unsupportedStop = null,
+                pendingReview = false,
+                transferKind = TransferKind.NONE,
+            ).withPlan()
+        }
+        persist()
+        typeNaturally()
     }
 
     fun enableKeyboardMode() {
@@ -193,7 +279,8 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
             emitEvent(KeyboardEvent.RequestEnableBluetooth)
             return
         }
-        viewModelScope.launch { hid.enableKeyboardMode(_ui.value.selectedAddress) }
+        askForNotificationsOnce()
+        viewModelScope.launch { startKeyboardMode() }
     }
 
     fun disableKeyboardMode() {
@@ -215,6 +302,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
             debug?.join()
             hid.releaseAll()
             hid.disableKeyboardMode()
+            KeyboardService.stop(getApplication())
         }
     }
 
@@ -234,7 +322,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
             return
         }
         viewModelScope.launch {
-            hid.enableKeyboardMode(_ui.value.selectedAddress)
+            startKeyboardMode()
             hid.expectNextBond()
             emitEvent(KeyboardEvent.RequestDiscoverable(300))
             banner(
@@ -915,7 +1003,9 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
         _ui.update { it.copy(banner = null) }
     }
 
+    // KeyboardApplication never clears its store, so this only runs if that changes.
     override fun onCleared() {
+        KeyboardService.stop(getApplication())
         session++
         liveEpoch++
         typingJob?.cancel()
@@ -923,6 +1013,19 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
         repeatJob?.cancel()
         liveItem?.cancel()
         hid.closeReleasingKeys()
+    }
+
+    /**
+     * Starts the foreground service before registering, so the registration survives this
+     * app leaving the screen. The service needs Nearby devices on Android 14+, and every
+     * caller has checked that already. Callers run while the activity is visible, which is
+     * when Android allows a foreground service to start.
+     */
+    private suspend fun startKeyboardMode() {
+        if (hid.hasPermissions() && !KeyboardService.running) {
+            KeyboardService.start(getApplication())
+        }
+        hid.enableKeyboardMode(_ui.value.selectedAddress)
     }
 
     private fun requestTransfer(kind: TransferKind, fresh: Boolean) {
@@ -1098,7 +1201,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
             return
         }
         val message = if (!current.hidRegistered) {
-            "Android unregistered the HID keyboard. Text and progress were kept. Bring this screen back, then choose Send remaining. Typing will not start by itself."
+            "Android unregistered the HID keyboard. Text and progress were kept. Open the app, then choose Send remaining. Typing will not start by itself."
         } else {
             "The Mac disconnected. Text and progress were kept. Reconnect, then choose Send remaining. Typing will not start by itself."
         }
@@ -1305,7 +1408,20 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun emitEvent(event: KeyboardEvent) {
+        // The activity asks for notifications together with Nearby devices.
+        if (event == KeyboardEvent.RequestPermissions) notificationsAsked = true
         viewModelScope.launch { eventsChannel.send(event) }
+    }
+
+    /** The background keyboard's notification needs this on Android 13+. Asked once per run. */
+    private fun askForNotificationsOnce() {
+        if (notificationsAsked || Build.VERSION.SDK_INT < 33) return
+        notificationsAsked = true
+        val granted = ContextCompat.checkSelfPermission(
+            getApplication(),
+            android.Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) emitEvent(KeyboardEvent.RequestNotifications)
     }
 
     private fun KeyboardUiState.withHid(snap: HidSnapshot): KeyboardUiState {
@@ -1361,6 +1477,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
             themeMode = themeMode,
             keyboardDesired = keyboardDesired,
             reconnectSuppressed = reconnectSuppressed,
+            bubbleEnabled = bubbleEnabled,
         )
     }
 

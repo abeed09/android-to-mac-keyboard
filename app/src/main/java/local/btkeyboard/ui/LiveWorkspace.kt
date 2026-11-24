@@ -179,7 +179,7 @@ fun LiveWorkspace(
 }
 
 @Composable
-private fun DockKey(key: RemoteKey, enabled: Boolean, viewModel: KeyboardViewModel) {
+internal fun DockKey(key: RemoteKey, enabled: Boolean, viewModel: KeyboardViewModel) {
     Surface(
         modifier = Modifier
             .heightIn(min = 48.dp)

@@ -1,5 +1,9 @@
 package local.btkeyboard.ui
 
+import android.content.Intent
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,7 +20,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import local.btkeyboard.model.ThemeMode
 import local.btkeyboard.typing.UnsupportedPolicy
 import local.btkeyboard.viewmodel.KeyboardUiState
@@ -43,6 +49,7 @@ fun SettingsScreen(
                 Text(mode.name.lowercase().replaceFirstChar { it.titlecase() })
             }
         }
+        BackgroundSection(state, viewModel)
         TypingSpeedControls(state, viewModel)
         Text("Text compatibility", style = MaterialTheme.typography.titleMedium)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -73,6 +80,48 @@ fun SettingsScreen(
             Text("Developer")
         }
     }
+}
+
+@Composable
+private fun BackgroundSection(state: KeyboardUiState, viewModel: KeyboardViewModel) {
+    val context = LocalContext.current
+    val overlayLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (Settings.canDrawOverlays(context)) {
+            viewModel.setBubbleEnabled(true)
+        } else {
+            viewModel.report("The bubble needs “Display over other apps”. Turn it on for Bluetooth Keyboard, then try again.")
+        }
+    }
+    Text("Background", style = MaterialTheme.typography.titleMedium)
+    Text(
+        if (state.backgroundActive) {
+            "Running in the background. While Keyboard Mode is on, its notification keeps the Mac connected, so typing continues when you switch apps or the screen turns off."
+        } else {
+            "While Keyboard Mode is on, a notification keeps the Mac connected, so typing continues when you switch apps or the screen turns off."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Switch(
+            checked = state.bubbleEnabled && Settings.canDrawOverlays(context),
+            onCheckedChange = { wanted ->
+                when {
+                    !wanted -> viewModel.setBubbleEnabled(false)
+                    Settings.canDrawOverlays(context) -> viewModel.setBubbleEnabled(true)
+                    else -> overlayLauncher.launch(
+                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri()),
+                    )
+                }
+            },
+        )
+        Text("Floating bubble over other apps")
+    }
+    Text(
+        "Tap the bubble to type live, press Backspace or Enter, type text you copied, or pause and stop a transfer. Drag it to either edge. It hides while this app is open.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

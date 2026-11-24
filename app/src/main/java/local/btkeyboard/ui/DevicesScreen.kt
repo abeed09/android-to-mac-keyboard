@@ -44,7 +44,7 @@ fun DevicesScreen(state: KeyboardUiState, viewModel: KeyboardViewModel) {
                 Text("3. On the Mac open System Settings → Bluetooth and select this phone.")
                 Text("4. Accept the pairing dialog on the phone. macOS may then ask you to identify the keyboard.")
                 Text("5. If it asks for the key to the right of Shift, tap Send Z below, then open TextEdit.")
-                Text("The phone has to stay on this screen. Android drops HID registration in the background.")
+                Text("Keep this screen open while pairing. After that, Keyboard Mode keeps running in the background while its notification is showing.")
             }
         }
         if (state.hidRegistered) {
