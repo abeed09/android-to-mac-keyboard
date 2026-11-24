@@ -197,6 +197,8 @@ These unit tests do not include a physical phone, a Mac, or a real input method.
 
 ### Either device
 
+- **Enable Keyboard Mode or Reconnect seems to do nothing.** Both screens now show "Starting Keyboard Mode…" while it registers, and any error in red. A tap on Enable starts over: it drops pending retries and removes a registration Android still holds for this app. Android allows only one HID registration at a time and refuses a new one while that exists. If it still fails, force-stop the app (Settings → Apps → Bluetooth Keyboard → Force stop) and open it again; Android drops every registration of a stopped app. After that, turn the phone's Bluetooth off and on. If the Mac then connects but no keys arrive, remove the phone in macOS Bluetooth settings, forget the Mac on the phone, and use Pair New Device.
+
 - **Nearby devices permission denied.** On Android 12 and newer the app needs Bluetooth connect and Bluetooth advertise. It does not request Bluetooth scan.
 - **Bluetooth is turned off.** Turn it on from the system prompt or Quick Settings, then tap Enable again.
 - **Discoverable mode was declined.** The Mac cannot see the phone until that prompt is accepted.

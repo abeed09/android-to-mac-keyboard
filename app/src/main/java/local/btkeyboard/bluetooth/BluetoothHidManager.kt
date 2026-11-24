@@ -16,6 +16,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -81,6 +82,13 @@ class BluetoothHidManager(
     @Volatile private var registerAttempt = 0
 
     private var registerTimeoutJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Set while this app's own unregisterApp is waiting for its onAppStatusChanged(false).
+     * That answer arrives a moment later and must not be read as Android dropping a
+     * registration that was made in the meantime.
+     */
+    @Volatile private var pendingUnregister: CompletableDeferred<Unit>? = null
     private var connectTimeoutJob: kotlinx.coroutines.Job? = null
     private var bondTimeoutJob: kotlinx.coroutines.Job? = null
 
@@ -89,6 +97,12 @@ class BluetoothHidManager(
             HidLog.i("onAppStatusChanged registered=$registered")
             noteCallback("onAppStatusChanged registered=$registered")
             if (!registered) {
+                val answered = pendingUnregister
+                if (answered != null && answered.complete(Unit)) {
+                    pendingUnregister = null
+                    HidLog.i("unregister confirmed")
+                    return
+                }
                 registerTimeoutJob?.cancel()
                 registerSent = false
                 assignHost(null)
@@ -306,7 +320,12 @@ class BluetoothHidManager(
         bondTimeoutJob?.cancel()
     }
 
-    suspend fun enableKeyboardMode(lastAddress: String?) {
+    /**
+     * [fresh] is for a tap on Enable Keyboard Mode. When the keyboard is not registered it
+     * starts over instead of trusting earlier attempts, so a stuck state can be cleared
+     * without force-stopping the app.
+     */
+    suspend fun enableKeyboardMode(lastAddress: String?, fresh: Boolean = false) {
         if (closed) return
         keyboardMode = true
         profileRequestFailed = false
@@ -333,6 +352,7 @@ class BluetoothHidManager(
             return
         }
         publish(HidState.Registering, registered = false, detail = null)
+        if (fresh) restartRegistration()
         if (!requestProfile()) {
             publish(HidState.Unavailable, registered = false, detail = HID_UNSUPPORTED_MESSAGE)
             return
@@ -361,14 +381,7 @@ class BluetoothHidManager(
         pendingReconnect = null
         registerTimeoutJob?.cancel()
         connectTimeoutJob?.cancel()
-        val hid = proxy.value
-        if (hid != null) {
-            try {
-                hid.unregisterApp()
-            } catch (error: Exception) {
-                HidLog.e("unregisterApp", error)
-            }
-        }
+        proxy.value?.let { hid -> requestUnregister(hid) }
         registerSent = false
         assignHost(null)
         publish(HidState.Disconnected, registered = false, detail = null)
@@ -509,6 +522,8 @@ class BluetoothHidManager(
     override fun transportGeneration(): Int = generation
 
     private suspend fun registerIfNeeded() {
+        // registerApp is refused until a previous unregister has finished.
+        awaitPendingUnregister()
         val hid = proxy.value ?: return
         if (_snapshot.value.registered) return
         val shouldSend = synchronized(binderLock) {
@@ -549,7 +564,7 @@ class BluetoothHidManager(
                 RegisterOutcome.DENIED
             } catch (error: Exception) {
                 HidLog.e("registerApp", error)
-                RegisterOutcome.REJECTED
+                RegisterOutcome.BROKEN_PROXY
             }
         }
         when (outcome) {
@@ -559,14 +574,79 @@ class BluetoothHidManager(
                 publish(HidState.PermissionRequired, registered = false, detail = null)
             }
             RegisterOutcome.REJECTED -> {
+                // Android allows one HID registration at a time. The usual cause is one it
+                // still holds for this app, so remove that before the retry.
                 registerSent = false
                 HidLog.i("registerApp returned false")
-                if (!scheduleRegisterRetry()) {
+                if (!scheduleRegisterRetry(Recovery.DROP_STALE)) {
+                    registerAttempt = 0
+                    publish(HidState.Error(HID_REGISTER_FAILED_MESSAGE), registered = false, detail = null)
+                }
+            }
+            RegisterOutcome.BROKEN_PROXY -> {
+                registerSent = false
+                if (!scheduleRegisterRetry(Recovery.NEW_PROXY)) {
                     registerAttempt = 0
                     publish(HidState.Error(HID_REGISTER_FAILED_MESSAGE), registered = false, detail = null)
                 }
             }
         }
+    }
+
+    /**
+     * Starts registration over: pending retries are dropped, and a registration Android
+     * still holds for this app is removed, because registerApp refuses while one exists.
+     * A request that is still waiting for its callback is left alone.
+     */
+    private suspend fun restartRegistration() {
+        if (registerSent && registerTimeoutJob?.isActive == true) return
+        registerEpoch++
+        registerTimeoutJob?.cancel()
+        registerAttempt = 0
+        registerSent = false
+        // Let a Disable that was just tapped finish first, so its answer is not mistaken.
+        awaitPendingUnregister()
+        val hid = proxy.value ?: return
+        if (requestUnregister(hid)) {
+            HidLog.i("removing a stale HID registration")
+            awaitPendingUnregister()
+        }
+    }
+
+    /** Asks Android to drop this app's registration. True when one existed and is going. */
+    private fun requestUnregister(hid: BluetoothHidDevice): Boolean {
+        val existing = pendingUnregister?.takeIf { !it.isCompleted }
+        val waiter = existing ?: CompletableDeferred<Unit>().also { pendingUnregister = it }
+        val removing = try {
+            hid.unregisterApp()
+        } catch (error: Exception) {
+            HidLog.e("unregisterApp", error)
+            false
+        }
+        if (!removing && existing == null && pendingUnregister === waiter) pendingUnregister = null
+        return removing
+    }
+
+    private suspend fun awaitPendingUnregister() {
+        val waiter = pendingUnregister ?: return
+        withTimeoutOrNull(UNREGISTER_TIMEOUT_MS) { waiter.await() }
+        if (pendingUnregister === waiter) pendingUnregister = null
+    }
+
+    /** Replaces a profile proxy whose binder calls throw, for example after a Bluetooth restart. */
+    private suspend fun replaceProxy(): Boolean {
+        val old = proxy.value
+        proxy.value = null
+        profileRequested = false
+        if (old != null) {
+            try {
+                adapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, old)
+            } catch (_: Exception) {
+            }
+        }
+        updateDebug { it.copy(profileProxyAcquired = false) }
+        if (!requestProfile()) return false
+        return withTimeoutOrNull(PROFILE_TIMEOUT_MS) { proxy.filterNotNull().first() } != null
     }
 
     private fun armRegisterTimeout() {
@@ -577,14 +657,14 @@ class BluetoothHidManager(
             if (epoch != registerEpoch || !keyboardMode || _snapshot.value.registered) return@launch
             registerSent = false
             HidLog.i("registerApp timed out")
-            if (!scheduleRegisterRetry()) {
+            if (!scheduleRegisterRetry(Recovery.NONE)) {
                 registerAttempt = 0
                 publish(HidState.Error(HID_REGISTER_TIMEOUT_MESSAGE), registered = false, detail = null)
             }
         }
     }
 
-    private fun scheduleRegisterRetry(): Boolean {
+    private fun scheduleRegisterRetry(recovery: Recovery): Boolean {
         if (!keyboardMode || registerAttempt + 1 >= MAX_FOREGROUND_ATTEMPTS) return false
         registerAttempt += 1
         val epoch = registerEpoch
@@ -592,6 +672,24 @@ class BluetoothHidManager(
         registerTimeoutJob?.cancel()
         registerTimeoutJob = scope.launch {
             delay(wait)
+            if (epoch != registerEpoch || !keyboardMode || _snapshot.value.registered) return@launch
+            when (recovery) {
+                Recovery.NONE -> Unit
+                Recovery.DROP_STALE -> proxy.value?.let { hid ->
+                    awaitPendingUnregister()
+                    if (requestUnregister(hid)) {
+                        HidLog.i("removing a stale HID registration")
+                        awaitPendingUnregister()
+                    }
+                }
+                Recovery.NEW_PROXY -> if (!replaceProxy()) {
+                    if (epoch == registerEpoch && keyboardMode) {
+                        registerAttempt = 0
+                        publish(HidState.Error(HID_PROFILE_TIMEOUT_MESSAGE), registered = false, detail = null)
+                    }
+                    return@launch
+                }
+            }
             if (epoch != registerEpoch || !keyboardMode || _snapshot.value.registered) return@launch
             registerIfNeeded()
         }
@@ -933,11 +1031,14 @@ class BluetoothHidManager(
         }
     }
 
-    private enum class RegisterOutcome { SENT, REJECTED, DENIED }
+    private enum class RegisterOutcome { SENT, REJECTED, BROKEN_PROXY, DENIED }
+
+    private enum class Recovery { NONE, DROP_STALE, NEW_PROXY }
 
     private companion object {
         const val PROFILE_TIMEOUT_MS = 8_000L
         const val REGISTER_TIMEOUT_MS = 8_000L
+        const val UNREGISTER_TIMEOUT_MS = 2_000L
         const val CONNECT_TIMEOUT_MS = 15_000L
         const val BOND_TIMEOUT_MS = 5 * 60 * 1000L
         const val MAX_FOREGROUND_ATTEMPTS = 3

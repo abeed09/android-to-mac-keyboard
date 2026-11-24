@@ -34,8 +34,12 @@ fun DevicesScreen(state: KeyboardUiState, viewModel: KeyboardViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Devices", style = MaterialTheme.typography.headlineSmall)
-        StatusLine(state.hidRegistered, if (state.hidRegistered) "Keyboard ready" else "Keyboard not ready")
+        StatusLine(state.hidRegistered, keyboardModeLabel(state))
         StatusLine(state.connected, if (state.connected) "${state.connectedName} connected" else "No computer connected")
+        // Without this, a failed Enable or Reconnect on this tab looked like nothing happened.
+        hidProblem(state)?.let { problem ->
+            Text(problem, color = MaterialTheme.colorScheme.error)
+        }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Pair with a Mac", style = MaterialTheme.typography.titleMedium)

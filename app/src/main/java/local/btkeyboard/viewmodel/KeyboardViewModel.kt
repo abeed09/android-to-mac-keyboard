@@ -280,7 +280,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
             return
         }
         askForNotificationsOnce()
-        viewModelScope.launch { startKeyboardMode() }
+        viewModelScope.launch { startKeyboardMode(fresh = true) }
     }
 
     fun disableKeyboardMode() {
@@ -322,7 +322,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
             return
         }
         viewModelScope.launch {
-            startKeyboardMode()
+            startKeyboardMode(fresh = true)
             hid.expectNextBond()
             emitEvent(KeyboardEvent.RequestDiscoverable(300))
             banner(
@@ -1020,12 +1020,15 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
      * app leaving the screen. The service needs Nearby devices on Android 14+, and every
      * caller has checked that already. Callers run while the activity is visible, which is
      * when Android allows a foreground service to start.
+     *
+     * [fresh] is true for a tap on Enable or Pair. If the keyboard is not registered, the
+     * Bluetooth side then starts over rather than waiting on an earlier attempt.
      */
-    private suspend fun startKeyboardMode() {
+    private suspend fun startKeyboardMode(fresh: Boolean = false) {
         if (hid.hasPermissions() && !KeyboardService.running) {
             KeyboardService.start(getApplication())
         }
-        hid.enableKeyboardMode(_ui.value.selectedAddress)
+        hid.enableKeyboardMode(_ui.value.selectedAddress, fresh)
     }
 
     private fun requestTransfer(kind: TransferKind, fresh: Boolean) {

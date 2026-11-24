@@ -7,7 +7,7 @@ const val HID_PROFILE_TIMEOUT_MESSAGE =
     "The Bluetooth keyboard profile did not start. Tap Enable Keyboard Mode to try again."
 
 const val HID_REGISTER_FAILED_MESSAGE =
-    "The keyboard could not register. Tap Enable Keyboard Mode to try again."
+    "The keyboard could not register. Tap Enable Keyboard Mode to try again. If it keeps failing, turn Bluetooth off and on."
 
 const val HID_REGISTER_TIMEOUT_MESSAGE =
     "Keyboard registration timed out. Tap Enable Keyboard Mode to try again."

@@ -91,34 +91,13 @@ private fun HostRow(state: KeyboardUiState, viewModel: KeyboardViewModel) {
     if (state.capsLockOn) {
         Text("Caps Lock is on", style = MaterialTheme.typography.bodySmall)
     }
-    val problem = when (val hid = state.hidState) {
-        is HidState.Error -> hid.message
-        HidState.Unavailable -> state.statusDetail ?: "Keyboard unavailable"
-        HidState.PermissionRequired -> "Nearby devices permission is required."
-        else -> null
-    }
-    if (!problem.isNullOrBlank() && state.hidState !is HidState.Connected) {
+    hidProblem(state)?.let { problem ->
         Text(problem, color = MaterialTheme.colorScheme.error)
     }
     if (!state.connected) {
         OutlinedButton(onClick = viewModel::reconnect, modifier = Modifier.fillMaxWidth()) {
             Text(if (state.hidState is HidState.Unavailable) "Retry" else "Reconnect")
         }
-    }
-}
-
-private fun hostLine(state: KeyboardUiState): String {
-    val caps = if (state.capsLockOn && state.connected) " · Caps Lock" else ""
-    return when (val hid = state.hidState) {
-        is HidState.Connecting -> "${hid.device.name} — Reconnecting"
-        is HidState.Connected -> "${hid.device.name} — Connected$caps"
-        HidState.Unavailable -> "Keyboard unavailable — Retry"
-        is HidState.Error -> if (!state.bluetoothEnabled || hid.message.contains("turned off")) {
-            "Bluetooth off"
-        } else {
-            "Not connected"
-        }
-        else -> if (!state.bluetoothEnabled) "Bluetooth off" else "Not connected"
     }
 }
 

@@ -15,7 +15,6 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -111,7 +110,7 @@ class KeyboardService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!running) return START_NOT_STICKY
-        // A start through startForegroundService must be answered with startForeground.
+        // Refreshes the notification; harmless while already in the foreground.
         enterForeground(viewModel.ui.value)
         when (intent?.action) {
             ACTION_PAUSE -> viewModel.pause()
@@ -255,11 +254,17 @@ class KeyboardService : Service() {
         var running: Boolean = false
             private set
 
+        /**
+         * Plain startService, not startForegroundService. Callers run while the activity is
+         * visible, so Android allows it, and onCreate promotes the service with
+         * startForeground. If that promotion is refused, the service just stops. With
+         * startForegroundService the same refusal would crash the whole app.
+         */
         fun start(context: Context) {
             try {
-                ContextCompat.startForegroundService(context, Intent(context, KeyboardService::class.java))
+                context.startService(Intent(context, KeyboardService::class.java))
             } catch (error: Exception) {
-                // Android 12+ refuses this from the background. The activity retries on resume.
+                // Refused from the background. The activity tries again on its next resume.
                 HidLog.e("start background keyboard", error)
             }
         }
