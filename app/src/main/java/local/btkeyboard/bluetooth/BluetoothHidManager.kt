@@ -657,7 +657,9 @@ class BluetoothHidManager(
             if (epoch != registerEpoch || !keyboardMode || _snapshot.value.registered) return@launch
             registerSent = false
             HidLog.i("registerApp timed out")
-            if (!scheduleRegisterRetry(Recovery.NONE)) {
+            // Android may have registered the app and lost the answer. Remove that
+            // registration first, or the retry would be refused as a second one.
+            if (!scheduleRegisterRetry(Recovery.DROP_STALE)) {
                 registerAttempt = 0
                 publish(HidState.Error(HID_REGISTER_TIMEOUT_MESSAGE), registered = false, detail = null)
             }

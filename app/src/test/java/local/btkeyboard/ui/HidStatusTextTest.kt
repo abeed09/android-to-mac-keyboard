@@ -1,11 +1,14 @@
 package local.btkeyboard.ui
 
 import local.btkeyboard.bluetooth.HID_REGISTER_FAILED_MESSAGE
+import local.btkeyboard.bluetooth.HID_REGISTER_TIMEOUT_MESSAGE
 import local.btkeyboard.bluetooth.HidState
 import local.btkeyboard.bluetooth.HostDevice
 import local.btkeyboard.viewmodel.KeyboardUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HidStatusTextTest {
@@ -49,5 +52,14 @@ class HidStatusTextTest {
         assertNull(hidProblem(state))
         assertEquals("MacBook — Connected", hostLine(state))
         assertEquals("Keyboard ready", keyboardModeLabel(state))
+    }
+
+    @Test
+    fun aStuckBluetoothServiceOffersTheSettings() {
+        val timedOut = KeyboardUiState(hidState = HidState.Error(HID_REGISTER_TIMEOUT_MESSAGE), bluetoothEnabled = true)
+        assertTrue(suggestsBluetoothRestart(timedOut))
+        val disconnected = KeyboardUiState(hidState = HidState.Error("The Mac disconnected."), bluetoothEnabled = true)
+        assertFalse(suggestsBluetoothRestart(disconnected))
+        assertFalse(suggestsBluetoothRestart(KeyboardUiState(hidState = HidState.Registering)))
     }
 }

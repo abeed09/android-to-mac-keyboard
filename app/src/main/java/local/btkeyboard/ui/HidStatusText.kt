@@ -1,5 +1,8 @@
 package local.btkeyboard.ui
 
+import local.btkeyboard.bluetooth.HID_PROFILE_TIMEOUT_MESSAGE
+import local.btkeyboard.bluetooth.HID_REGISTER_FAILED_MESSAGE
+import local.btkeyboard.bluetooth.HID_REGISTER_TIMEOUT_MESSAGE
 import local.btkeyboard.bluetooth.HidState
 import local.btkeyboard.viewmodel.KeyboardUiState
 
@@ -39,4 +42,15 @@ internal fun keyboardModeLabel(state: KeyboardUiState): String = when {
     state.hidRegistered -> "Keyboard ready"
     state.hidState is HidState.Registering -> "Starting Keyboard Mode…"
     else -> "Keyboard not ready"
+}
+
+/**
+ * True when Android's Bluetooth service itself is not cooperating. An app cannot restart
+ * Bluetooth on Android 13+, so the Devices screen offers the Bluetooth settings instead.
+ */
+internal fun suggestsBluetoothRestart(state: KeyboardUiState): Boolean {
+    val hid = state.hidState as? HidState.Error ?: return false
+    return hid.message == HID_REGISTER_TIMEOUT_MESSAGE ||
+        hid.message == HID_REGISTER_FAILED_MESSAGE ||
+        hid.message == HID_PROFILE_TIMEOUT_MESSAGE
 }

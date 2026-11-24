@@ -1,5 +1,8 @@
 package local.btkeyboard.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import local.btkeyboard.bluetooth.HidState
@@ -39,6 +43,19 @@ fun DevicesScreen(state: KeyboardUiState, viewModel: KeyboardViewModel) {
         // Without this, a failed Enable or Reconnect on this tab looked like nothing happened.
         hidProblem(state)?.let { problem ->
             Text(problem, color = MaterialTheme.colorScheme.error)
+        }
+        if (suggestsBluetoothRestart(state)) {
+            val context = LocalContext.current
+            OutlinedButton(
+                onClick = {
+                    try {
+                        context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                    } catch (_: ActivityNotFoundException) {
+                        viewModel.report("Turn Bluetooth off and on from Quick Settings.")
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Open Bluetooth settings") }
         }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
