@@ -18,7 +18,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import local.btkeyboard.ui.BluetoothKeyboardApp
 import local.btkeyboard.ui.findAndroidActivity
 import local.btkeyboard.ui.theme.BluetoothKeyboardTheme
@@ -27,11 +26,13 @@ import local.btkeyboard.viewmodel.KeyboardViewModel
 import local.btkeyboard.viewmodel.TypingPhase
 
 class MainActivity : ComponentActivity() {
+    private val viewModel: KeyboardViewModel by lazy { keyboardViewModel() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val viewModel = viewModel
         setContent {
-            val viewModel: KeyboardViewModel = viewModel()
             val state by viewModel.ui.collectAsStateWithLifecycle()
             val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions(),
@@ -42,6 +43,9 @@ class MainActivity : ComponentActivity() {
             val discoverableLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                 ActivityResultContracts.StartActivityForResult(),
             ) { result -> viewModel.onDiscoverableResult(result.resultCode) }
+            val notificationLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission(),
+            ) { }
 
             LaunchedEffect(viewModel) {
                 viewModel.onHostVisible()
@@ -62,6 +66,11 @@ class MainActivity : ComponentActivity() {
                                 bluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
                             } catch (_: ActivityNotFoundException) {
                                 viewModel.report("Open system settings and turn Bluetooth on.")
+                            }
+                        }
+                        KeyboardEvent.RequestNotifications -> {
+                            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                                notificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                             }
                         }
                         is KeyboardEvent.RequestDiscoverable -> {
@@ -109,10 +118,25 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.setAppVisible(true)
+    }
+
+    override fun onStop() {
+        viewModel.setAppVisible(false)
+        super.onStop()
+    }
 }
 
+/**
+ * Nearby devices is required. Notifications are asked for at the same time so the
+ * background keyboard's notification is visible, but denying them blocks nothing.
+ */
 private fun viewModelPermissions(): Array<String> {
-    return if (android.os.Build.VERSION.SDK_INT >= 31) {
+    val sdk = android.os.Build.VERSION.SDK_INT
+    val bluetooth = if (sdk >= 31) {
         arrayOf(
             android.Manifest.permission.BLUETOOTH_CONNECT,
             android.Manifest.permission.BLUETOOTH_ADVERTISE,
@@ -120,4 +144,6 @@ private fun viewModelPermissions(): Array<String> {
     } else {
         emptyArray()
     }
+    val notifications = if (sdk >= 33) arrayOf(android.Manifest.permission.POST_NOTIFICATIONS) else emptyArray()
+    return bluetooth + notifications
 }

@@ -1,5 +1,8 @@
 package local.btkeyboard.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import local.btkeyboard.bluetooth.HidState
@@ -34,8 +38,25 @@ fun DevicesScreen(state: KeyboardUiState, viewModel: KeyboardViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Devices", style = MaterialTheme.typography.headlineSmall)
-        StatusLine(state.hidRegistered, if (state.hidRegistered) "Keyboard ready" else "Keyboard not ready")
+        StatusLine(state.hidRegistered, keyboardModeLabel(state))
         StatusLine(state.connected, if (state.connected) "${state.connectedName} connected" else "No computer connected")
+        // Without this, a failed Enable or Reconnect on this tab looked like nothing happened.
+        hidProblem(state)?.let { problem ->
+            Text(problem, color = MaterialTheme.colorScheme.error)
+        }
+        if (suggestsBluetoothRestart(state)) {
+            val context = LocalContext.current
+            OutlinedButton(
+                onClick = {
+                    try {
+                        context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                    } catch (_: ActivityNotFoundException) {
+                        viewModel.report("Turn Bluetooth off and on from Quick Settings.")
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Open Bluetooth settings") }
+        }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Pair with a Mac", style = MaterialTheme.typography.titleMedium)
@@ -44,7 +65,7 @@ fun DevicesScreen(state: KeyboardUiState, viewModel: KeyboardViewModel) {
                 Text("3. On the Mac open System Settings → Bluetooth and select this phone.")
                 Text("4. Accept the pairing dialog on the phone. macOS may then ask you to identify the keyboard.")
                 Text("5. If it asks for the key to the right of Shift, tap Send Z below, then open TextEdit.")
-                Text("The phone has to stay on this screen. Android drops HID registration in the background.")
+                Text("Keep this screen open while pairing. After that, Keyboard Mode keeps running in the background while its notification is showing.")
             }
         }
         if (state.hidRegistered) {

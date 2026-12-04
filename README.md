@@ -9,13 +9,21 @@ Classic Bluetooth HID (`BluetoothHidDevice`) is the public API that makes macOS 
 - Android 9 or newer (API 28). `BluetoothHidDevice` was added in that release.
 - A phone whose firmware implements the HID Device profile. That varies by model and Android build. If Enable Keyboard Mode says the profile is unsupported, this app cannot create a keyboard on that phone. A timeout or a failed registration is a different, retryable error.
 - A Mac with Bluetooth. No companion app is installed on the Mac.
-- The phone stays on this app's screen while it is registered and while it is typing. Android unregisters a HID device app that leaves the foreground.
+- Pairing happens with this app's screen open. After that, Keyboard Mode keeps running in the background (see [Background and the floating bubble](#background-and-the-floating-bubble)).
 
 ## Project structure
 
 ```
 app/src/main/java/local/btkeyboard/
   MainActivity.kt                 permissions, discoverable prompt, screen-on while typing
+  KeyboardApplication.kt          one shared KeyboardViewModel for the whole process
+  service/
+    KeyboardService.kt            foreground service, notification, wake lock while typing
+    BackgroundStatus.kt           notification text and bubble color from the UI state
+  overlay/
+    BubbleController.kt           bubble and panel windows over other apps
+    BubbleView.kt                 the draggable round bubble with a progress ring
+    BubblePanel.kt                Live field, keys, pause/stop, type copied text
   bluetooth/
     BluetoothHidManager.kt        profile proxy, registerApp, connect, sendReport
     HidCallbackBridge.java        host callbacks, including null device or report bytes
@@ -86,7 +94,7 @@ Three timing styles are available and can be compared on the Type and Settings s
 - **Random** picks a new delay between the minimum and the maximum, inclusive, for every character.
 - **Natural** (the default for a new install) paces keys around a words-per-minute target. One word is five characters, including spaces, so 60 WPM is a 200 ms baseline. A short-term rhythm eases between nearby speeds instead of drawing an unrelated delay for every key, with a small jitter, slightly longer gaps at spaces, and longer pauses at punctuation, newlines, and paragraph breaks. An occasional extra pause can be turned off. Natural mode does not insert typos. The characters that are sent match the normalized source text.
 
-Pause keeps the current natural rhythm and continues at the same character. Stop does not rewind to the start: it keeps the checkpoint and offers **Send remaining** and **Start over**. Disconnect and leaving the app cancel the coroutine and attempt a zero report. That is an interruption, not a pause, and typing does not start again until you choose Send remaining. A new run starts a fresh rhythm. Developer tools, under Settings, can generate a timing preview for a fixed sample without transmitting it.
+Pause keeps the current natural rhythm and continues at the same character. Stop does not rewind to the start: it keeps the checkpoint and offers **Send remaining** and **Start over**. Disconnect, turning Keyboard Mode off, and losing the HID registration cancel the coroutine and attempt a zero report. That is an interruption, not a pause, and typing does not start again until you choose Send remaining. Switching to another app is not an interruption while the background keyboard is running. A new run starts a fresh rhythm. Developer tools, under Settings, can generate a timing preview for a fixed sample without transmitting it.
 
 The Keyboard screen has two workspaces. **Live** sends each letter as you type it. Tap the field that says “Tap to type” and the phone keyboard opens. The buttons under that field send editing keys to the Mac; they do not open the phone keyboard. **Text Sender** holds a draft. **Send Now** types that draft at a fixed 8 ms hold and 20 ms gap. **Type Naturally** uses the natural rhythm (Careful 45, Normal 65, Fast 85, or Custom). Paste Android edits the draft. Paste on Mac sends Command-V to the computer. Copy does not write the Android clipboard.
 
@@ -114,7 +122,7 @@ The debug APK is written to:
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`test` checks the descriptor, the exact `a` / `A` / `Hello World!` report bytes, fixed and random delay bounds, the natural rhythm model (seeded, so the checks are repeatable), pause, resume, cancel-during-Shift, normalization, clipboard policy (the only clipboard read is the Paste button), and the absence of `INTERNET`. Those tests prove the bytes this app will hand to `sendReport` and the delays the timing engine will ask for. They cannot prove that TextEdit on a Mac received them. That last step needs a physical phone and a Mac.
+`test` checks the descriptor, the exact `a` / `A` / `Hello World!` report bytes, fixed and random delay bounds, the natural rhythm model (seeded, so the checks are repeatable), pause, resume, cancel-during-Shift, normalization, clipboard policy (clipboard reads only happen on the Paste and Type copied text buttons), the background notification text, the bubble's drag and dock geometry, the foreground service declaration, and the absence of `INTERNET`. Those tests prove the bytes this app will hand to `sendReport` and the delays the timing engine will ask for. They cannot prove that TextEdit on a Mac received them. That last step needs a physical phone and a Mac.
 
 Toolchain: Android Gradle Plugin 9.4.1, Gradle 9.6.0, compileSdk 37, minSdk 28, JDK 17 bytecode. AGP 9 compiles Kotlin itself; the Compose compiler plugin matches that Kotlin version.
 
@@ -138,7 +146,7 @@ The app does not request an internet permission. Android may still show a normal
 ## Pair it with a Mac
 
 1. Turn Bluetooth on for the phone and the Mac.
-2. Open the app and leave it in the foreground.
+2. Open the app and keep it open until pairing is done.
 3. Tap **Enable Keyboard Mode**. The status line should change to HID registered. If the phone cannot be a HID device, the app shows: `Bluetooth HID Device mode is not supported by this Android device/firmware.`
 4. Tap **Pair New Device** and accept the discoverable prompt (up to 300 seconds).
 5. On the Mac open **System Settings → Bluetooth** and select the phone's Bluetooth name.
@@ -151,7 +159,23 @@ The app does not request an internet permission. Android may still show a normal
 
 The Devices screen lists computers first, then other paired devices. Pick the computer if more than one device is paired. The app will not switch computers during a transfer. The last address is stored and reused the next time Keyboard Mode starts, unless you tapped Disconnect. Disconnect is remembered across a cold start, so the phone does not reconnect until you ask. **Reconnect** connects only to a device that is already bonded.
 
-Do not switch away from the app during a transfer. Android drops the HID registration in the background. The screen stays on while a transfer is running, pausing, or paused. Caps Lock is shown from the host LED. The app does not press Caps Lock itself.
+You can switch to other apps during a transfer, or let the screen turn off; see below. While this app is on screen, the screen stays on while a transfer is running, pausing, or paused. Caps Lock is shown from the host LED. The app does not press Caps Lock itself.
+
+## Background and the floating bubble
+
+Android unregisters a HID Device app once its process drops below "visible" importance. A foreground service keeps the process above that line. So while Keyboard Mode is on, the app runs a `connectedDevice` foreground service with an ongoing **Background keyboard** notification. The Mac stays connected and typing keeps going while you use other apps or the screen is off.
+
+- The notification shows the connection and transfer progress. It has **Pause** / **Resume** and **Stop** during a transfer, **Show bubble** / **Hide bubble**, and **Turn off**, which disables Keyboard Mode and ends the service.
+- A partial wake lock is held only while keys are being sent (Typing or Pausing). Without it the CPU could sleep between a key-down and its release, and the Mac would auto-repeat the held key.
+- Swiping the app away from Recents does not stop the keyboard. Use **Turn off** or Disable Keyboard Mode.
+- Android 13 and newer ask for notification permission. If you deny it, the service still runs; the notification just is not shown in the shade.
+
+**Floating bubble.** Settings → Background → **Floating bubble over other apps** puts a round, Messenger-style bubble over every app. Android asks for **Display over other apps** the first time; on Android 11 and newer that opens the full list, so pick Bluetooth Keyboard there. The bubble only shows while Keyboard Mode is on, and it hides while this app is open.
+
+- Its color shows the state: gray not connected, blue connected, green typing, amber paused, red interrupted. A ring fills with transfer progress.
+- Drag it anywhere. It docks to the nearer side edge.
+- Tap it to open a panel at the top of the screen. The panel has a Live field (tap it and type with the phone keyboard, each letter goes to the Mac), Backspace / Enter / Tab / Esc / arrows (hold to repeat), **Type copied text**, Pause / Resume / Stop during a transfer, **Send remaining** after an interruption, **Open**, and **Hide bubble**. Tap the bubble, **Close**, or Back to close the panel.
+- **Type copied text** replaces the Text Sender draft with the clipboard and types it with the natural rhythm. The clipboard is read once, on that tap, while the panel has focus. If unsupported characters need review, open the app to choose.
 
 These unit tests do not include a physical phone, a Mac, or a real input method. A TextEdit check still has to be done on hardware.
 
@@ -161,17 +185,19 @@ These unit tests do not include a physical phone, a Mac, or a real input method.
 
 - Open Debug. If **HID_DEVICE profile proxy acquired** stays `false`, or Enable Keyboard Mode shows the unsupported-firmware sentence, this phone's Bluetooth stack does not implement the HID device role. That is a firmware limit. The app cannot work around it with public APIs.
 - Some phones acquire the proxy and then `registerApp` returns false or never calls `onAppStatusChanged`. That is reported as a registration failure you can retry. It is not the same message as a missing HID Device profile.
-- A Samsung phone that does support HID can still drop registration when the screen turns off or the app is backgrounded. Keep the activity visible.
+- A Samsung phone that does support HID can still drop registration in the background if battery optimization puts the app to sleep. Set the app's battery usage to **Unrestricted** (Settings → Apps → Bluetooth Keyboard → Battery) and check that the Background keyboard notification is showing.
 
 ### Pixel
 
-- Pixel phones generally expose the HID device profile. If registration flips to false, you left the app or a system screen covered it. Come back, tap **Enable Keyboard Mode**, then **Reconnect Mac**.
+- Pixel phones generally expose the HID device profile. If registration flips to false, the background keyboard was not running (for example Keyboard Mode was off, or the app was force-stopped). Open the app, tap **Enable Keyboard Mode**, then **Reconnect Mac**.
 - If the Mac paired the phone as a phone and never created a keyboard, forget the phone in macOS Bluetooth, forget the Mac on the phone, then run Pair New Device again and complete Keyboard Setup Assistant.
 - If **Send "a"** does nothing while Debug says connected, click the TextEdit document so it has keyboard focus, then try again. A report can be delivered to whatever control macOS considers focused.
 - If connect times out, toggle Bluetooth off and on on the Mac, then tap **Reconnect Mac**. Do not force-stop the app while it is registered; open it and use Disconnect.
-- Battery restrictions that freeze the process will unregister the keyboard. Leave the app in the foreground. The typing screen keeps the display on.
+- Battery restrictions that freeze the process will unregister the keyboard. Set battery usage to Unrestricted if transfers stop while the screen is off.
 
 ### Either device
+
+- **Enable Keyboard Mode or Reconnect seems to do nothing.** Both screens now show "Starting Keyboard Mode…" while it registers, and any error in red. A tap on Enable starts over: it drops pending retries and removes a registration Android still holds for this app. Android allows only one HID registration at a time and refuses a new one while that exists. If it still fails, force-stop the app (Settings → Apps → Bluetooth Keyboard → Force stop) and open it again; Android drops every registration of a stopped app. After that, turn the phone's Bluetooth off and on. If the Mac then connects but no keys arrive, remove the phone in macOS Bluetooth settings, forget the Mac on the phone, and use Pair New Device.
 
 - **Nearby devices permission denied.** On Android 12 and newer the app needs Bluetooth connect and Bluetooth advertise. It does not request Bluetooth scan.
 - **Bluetooth is turned off.** Turn it on from the system prompt or Quick Settings, then tap Enable again.
@@ -180,10 +206,11 @@ These unit tests do not include a physical phone, a Mac, or a real input method.
 - **A modifier is stuck on the Mac.** Tap **Send key release** on the Debug tab, or Stop. Both send eight zero bytes. Disconnect and disabling Keyboard Mode send that release before they drop the link. If a key is still stuck after the phone is gone, toggle Bluetooth on the Mac.
 - **Wrong characters.** macOS is using a layout other than US ANSI. Remove the keyboard and pair again, and answer the setup assistant with Send Z.
 - **The phone disappeared while the Mac was pairing.** The discoverable window is 300 seconds, and a system dialog can unregister HID until the app is resumed. The app registers again when it returns to the foreground. If the Mac shows the phone but not as a keyboard, forget it and pair once more with the app visible.
-- **Paste Clipboard is empty.** Copy again while this app is open. Android 10 and newer only allow a clipboard read from the focused app. The app reads the clipboard on that button tap and does not watch it in the background.
+- **Paste Clipboard is empty.** Copy again while this app is open. Android 10 and newer only allow a clipboard read from the focused app. The app reads the clipboard on that button tap, or on the bubble's Type copied text tap, and does not watch it in the background.
+- **The bubble does not appear.** It needs Keyboard Mode on, Display over other apps allowed, and this app not on screen. Check Settings → Background.
 - **Typing paused for a long time.** Pause takes effect after the current key finishes. Cancel and Stop interrupt the wait and release keys immediately.
 - **The phone keyboard does not open on Live.** Tap the field labeled “Tap to type”. The shortcut and dock buttons under it send keys to the Mac and do not open the phone keyboard. Leaving Live closes the phone keyboard.
 
 ## What is stored
 
-Typing delays, the unsupported-character policy, theme, normalization, the last Bluetooth address, whether keyboard mode was requested, and whether you disconnected on purpose are stored on the phone. The draft is kept in memory only, unless **Remember text on this phone** is turned on. Turning that off deletes the saved draft immediately. Nothing is uploaded. Logcat records connection state, not the keys that were typed. The Developer screen can show the last report locally while the app is open.
+Typing delays, the unsupported-character policy, theme, normalization, the last Bluetooth address, whether keyboard mode was requested, whether you disconnected on purpose, and whether the bubble is on are stored on the phone. The draft is kept in memory only, unless **Remember text on this phone** is turned on. Turning that off deletes the saved draft immediately. Nothing is uploaded. Logcat records connection state, not the keys that were typed. The Developer screen can show the last report locally while the app is open.

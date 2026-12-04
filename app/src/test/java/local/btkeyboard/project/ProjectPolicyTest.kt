@@ -24,6 +24,19 @@ class ProjectPolicyTest {
     }
 
     @Test
+    fun backgroundKeyboardIsAConnectedDeviceForegroundService() {
+        val manifest = projectFile("app/src/main/AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("android.permission.FOREGROUND_SERVICE\""))
+        assertTrue(manifest.contains("android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"))
+        assertTrue(manifest.contains("android:name=\".service.KeyboardService\""))
+        assertTrue(manifest.contains("android:foregroundServiceType=\"connectedDevice\""))
+        assertTrue(manifest.contains("android:name=\".KeyboardApplication\""))
+        // Not exported: only this app's own notification and bubble can drive the service.
+        val service = manifest.substringAfter("android:name=\".service.KeyboardService\"").substringBefore("/>")
+        assertTrue(service.contains("android:exported=\"false\""))
+    }
+
+    @Test
     fun sourcesDoNotSyncTheClipboardOrLogTypedTextApis() {
         val sources = projectFile("app/src/main").walkTopDown().filter { it.extension == "kt" || it.extension == "java" }
         val clipboardFiles = mutableListOf<String>()

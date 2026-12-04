@@ -102,6 +102,9 @@ data class KeyboardUiState(
     val keyboardDesired: Boolean = false,
     val reconnectSuppressed: Boolean = false,
     val inputPaused: Boolean = false,
+    /** True while the foreground service is running and holding the HID registration. */
+    val backgroundActive: Boolean = false,
+    val bubbleEnabled: Boolean = false,
 ) {
     val connected: Boolean
         get() = hidRegistered && hidState is HidState.Connected

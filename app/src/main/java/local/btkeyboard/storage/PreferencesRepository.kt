@@ -28,6 +28,7 @@ data class StoredPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val keyboardDesired: Boolean = false,
     val reconnectSuppressed: Boolean = false,
+    val bubbleEnabled: Boolean = false,
 )
 
 /**
@@ -81,6 +82,7 @@ class PreferencesRepository(private val context: Context) {
             themeMode = ThemeMode.fromStored(prefs[THEME]),
             keyboardDesired = prefs[KEYBOARD_DESIRED] ?: false,
             reconnectSuppressed = prefs[RECONNECT_SUPPRESSED] ?: false,
+            bubbleEnabled = prefs[BUBBLE_ENABLED] ?: false,
         )
     }
 
@@ -120,6 +122,7 @@ class PreferencesRepository(private val context: Context) {
             }
             editor[KEYBOARD_DESIRED] = stored.keyboardDesired
             editor[RECONNECT_SUPPRESSED] = stored.reconnectSuppressed
+            editor[BUBBLE_ENABLED] = stored.bubbleEnabled
         }
     }
 
@@ -148,5 +151,6 @@ class PreferencesRepository(private val context: Context) {
         val NATURAL_PRESET = stringPreferencesKey("natural_preset")
         val KEYBOARD_DESIRED = booleanPreferencesKey("keyboard_desired")
         val RECONNECT_SUPPRESSED = booleanPreferencesKey("reconnect_suppressed")
+        val BUBBLE_ENABLED = booleanPreferencesKey("bubble_enabled")
     }
 }

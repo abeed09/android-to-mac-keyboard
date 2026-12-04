@@ -4,8 +4,9 @@ import android.content.Context
 import android.content.ClipboardManager
 
 /**
- * Reads the clipboard once, from a button click, while this activity is in front.
- * Android 10+ blocks clipboard reads when the app is not the focused app.
+ * Reads the clipboard once, from a button click, while this app has the focused window:
+ * the activity, or the bubble panel over another app. Android 10+ blocks clipboard reads
+ * when the app is not focused.
  */
 fun readClipboard(context: Context): String? {
     val manager = context.getSystemService(ClipboardManager::class.java) ?: return null
